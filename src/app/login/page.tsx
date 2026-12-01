@@ -24,8 +24,10 @@ function SearchParamHandler({ setSuccessMsg }: { setSuccessMsg: (msg: string) =>
 export default function StaffLoginPage() {
   const router = useRouter()
   
-  // Tab selection: 'otp' (default) or 'password' (for admin / password sign-in)
-  const [loginMode, setLoginMode] = useState<'otp' | 'password'>('otp')
+  // Tab selection: 'otp' (staff email OTP, default), 'admin' (admin email OTP) or 'password' (fallback sign-in)
+  const [loginMode, setLoginMode] = useState<'otp' | 'admin' | 'password'>('otp')
+  const isOtpMode = loginMode !== 'password'
+  const otpRole = loginMode === 'admin' ? 'admin' : 'staff'
 
   // OTP flow state
   const [otpStep, setOtpStep] = useState<'email' | 'code'>('email')
@@ -71,7 +73,7 @@ export default function StaffLoginPage() {
       const res = await fetch('/api/auth/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: cleanEmail }),
+        body: JSON.stringify({ email: cleanEmail, role: otpRole }),
       })
 
       const data = await res.json()
@@ -112,7 +114,7 @@ export default function StaffLoginPage() {
       const res = await fetch('/api/auth/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: cleanEmail, otp: cleanOtp }),
+        body: JSON.stringify({ email: cleanEmail, otp: cleanOtp, role: otpRole }),
       })
 
       const data = await res.json()
@@ -139,6 +141,11 @@ export default function StaffLoginPage() {
         console.error('Session establishment error:', sessionError)
         setError('Failed to establish local browser session. Please try again.')
         setLoading(false)
+        return
+      }
+
+      if (data.admin) {
+        router.push('/admin')
         return
       }
 
@@ -220,10 +227,10 @@ export default function StaffLoginPage() {
                 <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="object-contain h-14 w-auto dark:brightness-110" priority />
               </div>
               <h1 className="text-2xl font-bold text-slate-800 dark:text-slate-100">
-                {loginMode === 'otp' ? 'Staff Portal Login' : 'Admin / Password Sign in'}
+                {loginMode === 'otp' ? 'Staff Portal Login' : loginMode === 'admin' ? 'Admin Login' : 'Password Sign in'}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {loginMode === 'otp'
+                {isOtpMode
                   ? 'Sign in securely with one-time verification code'
                   : 'Enter your credentials to access the portal'}
               </p>
@@ -234,7 +241,7 @@ export default function StaffLoginPage() {
               <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs font-bold">
                 <button
                   type="button"
-                  onClick={() => { setLoginMode('otp'); setError(''); setSuccessMsg('') }}
+                  onClick={() => { setLoginMode('otp'); setOtpStep('email'); setOtpCode(''); setError(''); setSuccessMsg('') }}
                   className={`py-2 px-3 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
                     loginMode === 'otp'
                       ? 'bg-white dark:bg-slate-700 text-[#0A3D8F] dark:text-blue-400 shadow-sm'
@@ -245,14 +252,14 @@ export default function StaffLoginPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setLoginMode('password'); setError(''); setSuccessMsg('') }}
+                  onClick={() => { setLoginMode('admin'); setOtpStep('email'); setOtpCode(''); setError(''); setSuccessMsg('') }}
                   className={`py-2 px-3 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                    loginMode === 'password'
+                    loginMode === 'admin'
                       ? 'bg-white dark:bg-slate-700 text-[#0A3D8F] dark:text-blue-400 shadow-sm'
                       : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" /> Admin / Password
+                  <ShieldCheck className="w-3.5 h-3.5" /> Admin (Email OTP)
                 </button>
               </div>
             </div>
@@ -273,15 +280,15 @@ export default function StaffLoginPage() {
               )}
 
               {/* ────────────────────────────────────────────────────────── */}
-              {/* MODE 1: STAFF EMAIL OTP LOGIN                             */}
+              {/* MODE 1: STAFF / ADMIN EMAIL OTP LOGIN                     */}
               {/* ────────────────────────────────────────────────────────── */}
-              {loginMode === 'otp' && (
+              {isOtpMode && (
                 <>
                   {otpStep === 'email' ? (
                     <form onSubmit={handleSendOtp} className="space-y-4">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                          College Email Address
+                          {loginMode === 'admin' ? 'Admin Email Address' : 'College Email Address'}
                         </label>
                         <div className="relative">
                           <input
@@ -291,7 +298,7 @@ export default function StaffLoginPage() {
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             className="w-full pl-11 pr-4 py-3.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50/50 dark:bg-slate-700/50 text-slate-900 dark:text-slate-100 placeholder-slate-400 text-sm focus:outline-none focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 transition-all shadow-sm"
-                            placeholder="e.g. yourname@sece.ac.in"
+                            placeholder={loginMode === 'admin' ? 'e.g. admin@sece.ac.in' : 'e.g. yourname@sece.ac.in'}
                             autoComplete="email"
                           />
                           <Mail className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
@@ -435,6 +442,16 @@ export default function StaffLoginPage() {
                   </button>
                 </form>
               )}
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => { setLoginMode(isOtpMode ? 'password' : 'otp'); setOtpStep('email'); setOtpCode(''); setError(''); setSuccessMsg('') }}
+                  className="text-[11px] text-slate-400 hover:text-[#0A3D8F] dark:hover:text-blue-400 font-medium transition-colors"
+                >
+                  {isOtpMode ? 'Sign in with password instead' : 'Sign in with an email code instead'}
+                </button>
+              </div>
 
               {/* Footer info */}
               <div className="pt-6 text-center border-t border-slate-100 dark:border-slate-700 mt-6">

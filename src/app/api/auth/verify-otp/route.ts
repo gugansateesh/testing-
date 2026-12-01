@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase'
 import { getStaffByEmail } from '@/lib/staffService'
 import { verifyOtp } from '@/lib/emailOtp'
+import { isAdminEmail } from '@/lib/verifyAuth'
 import crypto from 'crypto'
 
 export const dynamic = 'force-dynamic'
@@ -23,6 +24,14 @@ export async function POST(request: Request) {
         { error: verification.reason || 'Invalid verification code' },
         { status: 401 }
       )
+    }
+
+    // Admin login: sign in as the admin's own email so adminGuard (ADMIN_EMAILS) accepts the session
+    if (body.role === 'admin') {
+      if (!isAdminEmail(email)) {
+        return NextResponse.json({ error: 'This email does not have admin access.' }, { status: 403 })
+      }
+      return adminSession(email)
     }
 
     // 2. Look up staff record
@@ -123,4 +132,32 @@ export async function POST(request: Request) {
     console.error('verify-otp API error:', err)
     return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 })
   }
+}
+
+/**
+ * Ensures an auth.users row exists for the admin email, then returns a magic-link
+ * token_hash the browser exchanges for a session (same as the staff flow).
+ */
+async function adminSession(email: string) {
+  const admin = createAdminClient()
+
+  const { error: createErr } = await admin.auth.admin.createUser({ email, email_confirm: true })
+  if (createErr && createErr.code !== 'email_exists' && !/already (been )?registered/i.test(createErr.message)) {
+    console.error('Failed to create admin auth user:', createErr)
+    return NextResponse.json(
+      { error: 'Failed to initialize admin session. Please contact the administrator.' },
+      { status: 500 }
+    )
+  }
+
+  const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({ type: 'magiclink', email })
+  if (linkErr || !linkData?.properties?.hashed_token) {
+    console.error('Failed to generate admin session link:', linkErr)
+    return NextResponse.json(
+      { error: 'Failed to establish login session. Please try again.' },
+      { status: 500 }
+    )
+  }
+
+  return NextResponse.json({ success: true, token_hash: linkData.properties.hashed_token, admin: true })
 }
