@@ -82,11 +82,18 @@ export function extractToken(request: Request): string | null {
  * Checks if the given auth result corresponds to an admin user based on the ADMIN_EMAILS env variable.
  */
 export async function requireAdmin(authResult: AuthResult): Promise<boolean> {
+  return isAdminEmail(authResult.email)
+}
+
+/**
+ * True when the email is in the ADMIN_EMAILS allowlist (case-insensitive).
+ */
+export function isAdminEmail(email: string): boolean {
   const allowed = (process.env.ADMIN_EMAILS || '')
     .split(',')
     .map(e => e.trim().toLowerCase())
     .filter(Boolean)
-  return allowed.includes(authResult.email.toLowerCase())
+  return allowed.includes(email.trim().toLowerCase())
 }
 
 /**
