@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getStaffByEmail } from '@/lib/staffService'
 import { generateOtp, saveOtp, sendOtpEmail, checkOtpRateLimit } from '@/lib/emailOtp'
+import { isAdminEmail } from '@/lib/verifyAuth'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,6 +32,28 @@ export async function POST(request: Request) {
         { error: `Please wait ${rateCheck.waitSeconds}s before requesting a new code.` },
         { status: 429 }
       )
+    }
+
+    // Admin login: only ADMIN_EMAILS get a code. Everyone else gets the same
+    // response (and no email), so the endpoint doesn't reveal who is an admin.
+    if (body.role === 'admin') {
+      if (isAdminEmail(email)) {
+        const otp = generateOtp()
+        await saveOtp(email, otp)
+        const emailResult = await sendOtpEmail(email, otp, 'Administrator')
+        if (!emailResult.success) {
+          return NextResponse.json(
+            { error: `Unable to deliver email: ${emailResult.error || 'Server error'}. Please try again later.` },
+            { status: 500 }
+          )
+        }
+      }
+      return NextResponse.json({
+        success: true,
+        name: 'Administrator',
+        maskedEmail: maskEmail(email),
+        message: `If this is an admin email, a 6-digit verification code has been sent to ${maskEmail(email)}.`,
+      })
     }
 
     // Verify staff exists in directory / database

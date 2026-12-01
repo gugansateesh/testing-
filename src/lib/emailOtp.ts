@@ -1,10 +1,8 @@
 import crypto from 'crypto'
-import { Resend } from 'resend'
+import nodemailer from 'nodemailer'
 import { createAdminClient, escapeLike } from '@/lib/supabase'
 
 const MAIN_SENDER_NAME = 'QuantumRIMS - Sri Eshwar Research Portal'
-// Using Resend's default sender (no domain verification needed on free plan)
-const MAIN_SENDER_EMAIL = 'onboarding@resend.dev'
 const OTP_EXPIRY_MINUTES = 10
 
 interface MemoryOtpRecord {
@@ -19,10 +17,27 @@ const inMemoryOtpStore: Map<string, MemoryOtpRecord> =
   (globalThis as any).__quantumRimsOtpStore ||
   ((globalThis as any).__quantumRimsOtpStore = new Map<string, MemoryOtpRecord>())
 
-function createResendClient() {
-  const apiKey = process.env.RESEND_API_KEY || ''
-  if (!apiKey) throw new Error('RESEND_API_KEY is not set in environment variables')
-  return new Resend(apiKey)
+function getSmtpConfig() {
+  const host = process.env.SMTP_HOST || 'smtp.gmail.com'
+  const port = Number(process.env.SMTP_PORT) || 465
+  const user = (process.env.SMTP_USER || '').trim()
+  // Gmail app passwords are shown with spaces; strip them
+  const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '')
+  if (!user || !pass) throw new Error('SMTP_USER / SMTP_PASS are not set in environment variables')
+  return { host, port, user, pass }
+}
+
+function createTransporter() {
+  const { host, port, user, pass } = getSmtpConfig()
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+  })
 }
 
 /**
@@ -47,18 +62,20 @@ export async function saveOtp(email: string, otp: string): Promise<void> {
     lastRequestedAt: Date.now(),
   })
 
-  // 2. Try persisting in auth_otps table
+  // 2. Persist in auth_otps so verification works when the request lands on another server instance.
+  // supabase-js returns errors instead of throwing, so check them explicitly.
   try {
     const admin = createAdminClient()
     await admin.from('auth_otps').delete().ilike('email', escapeLike(cleanEmail))
-    await admin.from('auth_otps').insert({
+    const { error } = await admin.from('auth_otps').insert({
       email: cleanEmail,
       otp,
       expires_at: new Date(expiresAt).toISOString(),
       attempts: 0,
     })
-  } catch (err) {
-    // If auth_otps table is not yet created, inMemoryOtpStore handles it
+    if (error) console.error('auth_otps insert failed; OTP only held in this instance\'s memory:', error.message)
+  } catch (err: any) {
+    console.error('auth_otps insert failed; OTP only held in this instance\'s memory:', err?.message)
   }
 }
 
@@ -153,13 +170,14 @@ export async function verifyOtp(email: string, inputOtp: string): Promise<{ vali
 }
 
 /**
- * Sends branded OTP email to staff member using Resend API (HTTPS - no port blocking).
+ * Sends branded OTP email to staff member over SMTP (SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS).
  */
 export async function sendOtpEmail(toEmail: string, otp: string, recipientName: string): Promise<{ success: boolean; error?: string }> {
   const cleanEmail = toEmail.trim().toLowerCase()
 
   try {
-    const resend = createResendClient()
+    const transporter = createTransporter()
+    const senderEmail = getSmtpConfig().user
 
     const subject = `${otp} is your QuantumRIMS verification code`
     const htmlContent = `
@@ -226,30 +244,19 @@ export async function sendOtpEmail(toEmail: string, otp: string, recipientName: 
 </html>
 `
 
-    const { data, error } = await resend.emails.send({
-      from: `${MAIN_SENDER_NAME} <${MAIN_SENDER_EMAIL}>`,
-      to: [cleanEmail],
+    const info = await transporter.sendMail({
+      from: `${MAIN_SENDER_NAME} <${senderEmail}>`,
+      to: cleanEmail,
       subject,
       html: htmlContent,
       text: `Hello ${recipientName || 'Faculty'},\n\nYour QuantumRIMS verification code is: ${otp}\n\nThis code expires in 10 minutes.\n\nSri Eshwar College of Engineering`,
     })
 
-    if (error) {
-      console.error('Resend API error:', error)
-      return { success: false, error: error.message || 'Resend delivery failed' }
-    }
-
-    console.log(`\n======================================================`)
-    console.log(`📧 [EMAIL OTP SENT VIA RESEND]`)
-    console.log(`   From: ${MAIN_SENDER_EMAIL}`)
-    console.log(`   To: ${recipientName} <${cleanEmail}>`)
-    console.log(`   Code: ${otp}`)
-    console.log(`   Resend ID: ${data?.id}`)
-    console.log(`======================================================\n`)
+    console.log(`OTP email sent via SMTP to ${cleanEmail} (messageId ${info.messageId})`)
 
     return { success: true }
   } catch (error: any) {
-    console.error('Failed to send OTP via Resend:', error)
+    console.error('Failed to send OTP via SMTP:', error)
     return { success: false, error: error.message || 'Failed to send email' }
   }
 }
