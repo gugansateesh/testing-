@@ -11,6 +11,18 @@ import { checkAdminAllowlist } from './actions'
 import { LoginStatsPanel } from '@/components/LoginStatsPanel'
 import { ThemeToggle } from '@/components/ThemeToggle'
 
+// Parses a JSON API reply. Returns null when the body isn't JSON (e.g. a platform timeout or crash page),
+// so callers can show the HTTP status instead of a misleading "network error".
+async function readJson(res: Response): Promise<any | null> {
+  const text = await res.text()
+  try {
+    return JSON.parse(text)
+  } catch {
+    console.error(`Non-JSON response from ${res.url} (HTTP ${res.status}):`, text.slice(0, 500))
+    return null
+  }
+}
+
 function SearchParamHandler({ setSuccessMsg }: { setSuccessMsg: (msg: string) => void }) {
   const searchParams = useSearchParams()
   useEffect(() => {
@@ -76,7 +88,11 @@ export default function StaffLoginPage() {
         body: JSON.stringify({ email: cleanEmail, role: otpRole }),
       })
 
-      const data = await res.json()
+      const data = await readJson(res)
+      if (!data) {
+        setError(`Server error (HTTP ${res.status}) while sending the code. Please try again.`)
+        return
+      }
 
       if (!res.ok) {
         setError(data.error || 'Failed to send verification code. Please check your email address.')
@@ -90,6 +106,7 @@ export default function StaffLoginPage() {
       setResendCooldown(30)
       setSuccessMsg(`Verification code sent to ${data.maskedEmail || cleanEmail}`)
     } catch (err: any) {
+      console.error('send-otp request failed:', err)
       setError('Network error. Unable to reach authentication server.')
     } finally {
       setLoading(false)
@@ -110,56 +127,70 @@ export default function StaffLoginPage() {
     setLoading(true)
     setError('')
 
+    // 1. Check the code on our server
+    let data: any
     try {
       const res = await fetch('/api/auth/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail, otp: cleanOtp, role: otpRole }),
       })
-
-      const data = await res.json()
-
+      data = await readJson(res)
+      if (!data) {
+        setError(`Server error (HTTP ${res.status}) during verification. Please try again.`)
+        setLoading(false)
+        return
+      }
       if (!res.ok) {
         setError(data.error || 'Verification failed. Please try again.')
         setLoading(false)
         return
       }
+    } catch (err: any) {
+      console.error('verify-otp request failed:', err)
+      setError('Network error during verification. Please try again.')
+      setLoading(false)
+      return
+    }
 
-      if (!data.token_hash) {
-        setError('Login session could not be established. Please try again.')
-        setLoading(false)
-        return
-      }
+    if (!data.token_hash) {
+      setError('Login session could not be established. Please try again.')
+      setLoading(false)
+      return
+    }
 
-      // Establish Supabase client session seamlessly using token_hash
+    // 2. Exchange the token for a browser session (talks to Supabase directly)
+    try {
       const { error: sessionError } = await supabase.auth.verifyOtp({
         token_hash: data.token_hash,
         type: 'magiclink',
       })
-
       if (sessionError) {
         console.error('Session establishment error:', sessionError)
         setError('Failed to establish local browser session. Please try again.')
         setLoading(false)
         return
       }
-
-      if (data.admin) {
-        router.push('/admin')
-        return
-      }
-
-      // Check if user is an admin
-      const isAllowedAdmin = await checkAdminAllowlist(cleanEmail)
-      if (isAllowedAdmin) {
-        router.push('/admin')
-      } else {
-        router.push('/')
-      }
     } catch (err: any) {
-      setError('Network error during verification. Please try again.')
+      console.error('Session establishment threw:', err)
+      setError(`Could not start your session: ${err?.message || 'unknown error'}. Please try again.`)
       setLoading(false)
+      return
     }
+
+    if (data.admin) {
+      router.push('/admin')
+      return
+    }
+
+    // 3. Signed in. The admin check only picks the landing page, so a failure here must not block login.
+    let isAllowedAdmin = false
+    try {
+      isAllowedAdmin = await checkAdminAllowlist(cleanEmail)
+    } catch (err: any) {
+      console.error('Admin allowlist check failed; continuing to the staff portal:', err)
+    }
+    router.push(isAllowedAdmin ? '/admin' : '/')
   }
 
   // Password Login Handler (Preserved for Admin and Password logins)
