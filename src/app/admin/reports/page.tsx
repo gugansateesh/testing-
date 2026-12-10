@@ -25,7 +25,7 @@ export default function ReportsPage() {
 
       const [res, targetRes] = await Promise.all([
         fetch('/api/admin/reports/stats', { headers: { Authorization: `Bearer ${freshTok}` } }),
-        fetch('/api/admin/reports/publication-targets/summary?academic_year=2026', { headers: { Authorization: `Bearer ${freshTok}` } })
+        fetch('/api/admin/reports/publication-targets/summary', { headers: { Authorization: `Bearer ${freshTok}` } })
       ])
       
       if (res.ok) {
@@ -89,7 +89,7 @@ export default function ReportsPage() {
               { title: 'Seed Fund Grants', stat: formatCurrency(liv.seed_fund_grants_total), label: 'SANCTIONED', Icon: FlaskConical, link: '/admin/reports/seed-fund-grants' },
               { title: 'Consultancy Projects', stat: formatCurrency(liv.consultancy_project_total), label: 'EXTERNAL', Icon: Briefcase, link: '/admin/reports/consultancy' },
               { title: 'Project Grants', stat: formatCurrency(liv.project_grants_total), label: 'SANCTIONED', Icon: FolderKanban, link: '/admin/reports/grants' },
-              { title: 'Target Completion (2026)', stat: `${targetSummary?.percent_met ?? 0}%`, label: `${targetSummary?.count_met ?? 0}/${targetSummary?.total_with_target ?? 0} MET TARGET`, Icon: Target, link: '/admin/reports/publication-targets' },
+              { title: `Target Completion (${targetSummary?.academic_year ?? ''})`, stat: `${targetSummary?.percent_met ?? 0}%`, label: `${targetSummary?.count_met ?? 0}/${targetSummary?.total_with_target ?? 0} MET TARGET`, Icon: Target, link: '/admin/reports/publication-targets' },
             ].map((card, i) => {
               const Icon = card.Icon
               const wrapperClasses = `

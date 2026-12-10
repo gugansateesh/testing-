@@ -1,171 +1,143 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase'
+import { fetchAllRows } from '@/lib/fetchAllRows'
 import { verifyToken, extractToken, requireAdmin } from '@/lib/verifyAuth'
-import ExcelJS from 'exceljs'
+import { parseTargetWorkbook } from '@/lib/targetSpreadsheet'
+import { normalizePersonName } from '@/lib/facultyTargetStats'
+import { upsertTargets, removeTargetsExcept, type TargetUpdate } from '@/lib/facultyTargetStore'
+import { TARGET_FIELDS, isValidTargetYear } from '@/lib/facultyTargetFields'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 /**
- * POST /api/admin/reports/publication-targets/import
+ * POST /api/admin/reports/publication-targets/import  (multipart form)
+ *   file          - .xlsx file (required). Any layout the parser in
+ *                   lib/targetSpreadsheet.ts recognises; the Export / Template
+ *                   download is the reference layout.
+ *   academic_year - target year, e.g. '2026' (required)
+ *   mode          - 'replace': the sheet becomes the full target list for the
+ *                               year; faculty not in it lose their targets and
+ *                               empty cells become 0
+ *                   'merge' (default): only faculty in the sheet change, and
+ *                               only the cells that have a value
  *
- * Accepts a multipart form upload:
- *   file          - xlsx file (required)
- *   academic_year - text, default '2026'
- *   replace       - 'true' to DELETE existing targets for this year first
- *
- * Reads from the "Total Publications - 2026" sheet (or the sheet whose name
- * starts with "Total Publications") — this sheet contains the authoritative
- * per-faculty targets in columns O (SCI), P (Scopus Journal), Q (Scopus Conf).
- *
- * All sheet lookups use .trim() matching to avoid the trailing-space trap
- * confirmed in "Faculty with Zero Publications " (note trailing space).
- *
- * Returns:
- *   { imported: N, skipped: N, unmatched: [names], replaced: boolean }
- *
- * Never silently drops rows — all unmatched names are returned.
+ * Faculty are matched by Emp ID, else by name (titles, spacing and punctuation
+ * ignored; the Dept column breaks ties between equal names). Nothing is
+ * written when no row matches. Every row that is not imported is returned
+ * with the reason.
  */
 export async function POST(request: Request) {
   const token = extractToken(request)
   if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const auth = await verifyToken(token)
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const isAdmin = await requireAdmin(auth)
-  if (!isAdmin) return NextResponse.json({ error: 'Forbidden: admin only' }, { status: 403 })
+  if (!(await requireAdmin(auth))) return NextResponse.json({ error: 'Forbidden: admin only' }, { status: 403 })
 
   try {
     const formData = await request.formData()
     const file = formData.get('file') as File | null
-    const academic_year = (formData.get('academic_year') as string | null)?.trim() || '2026'
-    const replace = formData.get('replace') === 'true'
+    const academic_year = String(formData.get('academic_year') ?? '').trim()
+    const mode = formData.get('mode') === 'replace' ? 'replace' : 'merge'
 
+    if (!isValidTargetYear(academic_year)) return NextResponse.json({ error: 'Choose the target year (e.g. 2026) before uploading' }, { status: 400 })
     if (!file) return NextResponse.json({ error: 'No file uploaded' }, { status: 400 })
-    if (!file.name.match(/\.(xlsx|xls)$/i)) return NextResponse.json({ error: 'Only Excel files (.xlsx/.xls) are accepted' }, { status: 400 })
+    if (!/\.xlsx$/i.test(file.name)) return NextResponse.json({ error: 'Only .xlsx files are accepted. Save an .xls file as .xlsx first.' }, { status: 400 })
     if (file.size > 20 * 1024 * 1024) return NextResponse.json({ error: 'File too large (max 20 MB)' }, { status: 400 })
 
-    const buffer = Buffer.from(await file.arrayBuffer())
-    const workbook = new ExcelJS.Workbook()
-    await workbook.xlsx.load(buffer as any)
-
-    // Find the "Total Publications" sheet using .trim() to avoid whitespace traps
-    const totalSheet = workbook.worksheets.find(
-      ws => ws.name.trim().toLowerCase().startsWith('total publications')
-    )
-    if (!totalSheet) {
-      const sheetNames = workbook.worksheets.map(ws => JSON.stringify(ws.name))
+    const parsed = await parseTargetWorkbook(Buffer.from(await file.arrayBuffer()))
+    if (!parsed) {
       return NextResponse.json({
-        error: `Could not find a "Total Publications" sheet. Available sheets: ${sheetNames.join(', ')}`
+        error: 'No sheet with target columns was found. The sheet needs a faculty column (Emp ID or Name of the Faculty) '
+          + `and at least one target column (${TARGET_FIELDS.map(f => f.label).join(', ')}). Download the template for the expected layout.`,
       }, { status: 400 })
     }
 
-    console.log(`[TargetImport] Using sheet: ${JSON.stringify(totalSheet.name)} for academic_year=${academic_year}`)
-
-    // Load all master_faculty names for matching
+    // ── Match rows to master_faculty ─────────────────────────────────────────
     const admin = createAdminClient()
-    const { data: allFaculty, error: mfError } = await admin
-      .from('master_faculty')
-      .select('emp_id, name, dept')
-
-    if (mfError) throw new Error(`Failed to load master_faculty: ${mfError.message}`)
-
-    // Build normalized name -> faculty map
-    const facultyByName = new Map<string, { emp_id: string; name: string; dept: string }>()
-    for (const f of allFaculty ?? []) {
-      if (f.name) facultyByName.set(f.name.trim().toLowerCase(), f)
+    const faculty = await fetchAllRows<{ emp_id: string; name: string; dept: string; designation: string | null; type: string | null }>(admin, 'master_faculty', 'emp_id, name, dept, designation, type')
+    const byEmpId = new Map(faculty.map(f => [f.emp_id.trim().toUpperCase(), f]))
+    const byName = new Map<string, typeof faculty>()
+    for (const f of faculty) {
+      const key = normalizePersonName(f.name)
+      if (key) byName.set(key, [...(byName.get(key) ?? []), f])
     }
+    const deptKey = (d: string | null | undefined) => String(d ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
-    // Parse sheet rows
-    // Row 1 = header row in "Total Publications" sheet
-    // Col B (2) = Name, Col C (3) = Dept, Col O (15) = SCI target, Col P (16) = Journal, Col Q (17) = Conf
-    const toImport: Array<{
-      emp_id: string
-      academic_year: string
-      sci_target: number
-      scopus_journal_target: number
-      scopus_conference_target: number
-      set_by: string
-    }> = []
-    const unmatched: string[] = []
+    // Faculty who already have a row this year; all-zero rows are not created for the others
+    const { data: existingRows, error: existingError } = await admin
+      .from('faculty_publication_targets')
+      .select('emp_id, designation, faculty_type')
+      .eq('academic_year', academic_year)
+    if (existingError) throw new Error(existingError.message)
+    const existingByEmp = new Map((existingRows ?? []).map(r => [r.emp_id, r]))
+    const hasRow = (emp: string) => existingByEmp.has(emp)
+
+    const unmatched: { row: number; name: string | null; emp_id: string | null; reason: string }[] = []
+    const warnings: string[] = []
+    const updates = new Map<string, TargetUpdate & { row: number }>()
     let skipped = 0
 
-    for (let r = 2; r <= totalSheet.rowCount; r++) {
-      const row = totalSheet.getRow(r)
-      const nameCell = row.getCell(2).value
-      const name = typeof nameCell === 'string' ? nameCell.trim() : ''
-      if (!name || name.toLowerCase() === 'name of the faculty') {
-        skipped++
+    for (const r of parsed.rows) {
+      let match = r.emp_id ? byEmpId.get(r.emp_id.toUpperCase()) : undefined
+      if (!match && r.name) {
+        let candidates = byName.get(normalizePersonName(r.name)) ?? []
+        if (candidates.length > 1 && r.dept) candidates = candidates.filter(c => deptKey(c.dept) === deptKey(r.dept))
+        if (candidates.length === 1) match = candidates[0]
+        else if (candidates.length > 1) {
+          unmatched.push({ row: r.row, name: r.name, emp_id: r.emp_id, reason: 'More than one faculty member has this name; add the Emp ID' })
+          continue
+        }
+      }
+      if (!match) {
+        unmatched.push({ row: r.row, name: r.name, emp_id: r.emp_id, reason: r.emp_id ? 'Emp ID and name not found in the faculty list' : 'Name not found in the faculty list' })
         continue
       }
+      const allZero = Object.values(r.values).every(v => !v)
+      if (Object.keys(r.values).length === 0 || (allZero && !hasRow(match.emp_id))) { skipped++; continue }
 
-      const getNum = (colIdx: number): number => {
-        const v = row.getCell(colIdx).value
-        if (typeof v === 'number') return Math.max(0, Math.round(v))
-        if (v && typeof v === 'object' && 'result' in v && typeof (v as any).result === 'number') return Math.max(0, Math.round((v as any).result))
-        return 0
-      }
-
-      const sci = getNum(15)
-      const journal = getNum(16)
-      const conf = getNum(17)
-
-      // Skip rows with all-zero targets (likely blank/footer rows)
-      if (sci === 0 && journal === 0 && conf === 0) {
-        skipped++
-        continue
-      }
-
-      const normalized = name.toLowerCase()
-      const faculty = facultyByName.get(normalized)
-
-      if (!faculty) {
-        unmatched.push(name)
-        continue
-      }
-
-      toImport.push({
-        emp_id: faculty.emp_id,
-        academic_year,
-        sci_target: sci,
-        scopus_journal_target: journal,
-        scopus_conference_target: conf,
-        set_by: auth.id,
-      })
+      const previous = updates.get(match.emp_id)
+      if (previous) warnings.push(`Row ${r.row} repeats ${match.name} (row ${previous.row}); row ${r.row} was used`)
+      const update: TargetUpdate & { row: number } = { row: r.row, emp_id: match.emp_id, values: r.values }
+      // The export fills these from master_faculty when the target row has none;
+      // store them only when the sheet says something different.
+      const old = existingByEmp.get(match.emp_id)
+      if (r.designation && r.designation !== (old?.designation ?? match.designation)) update.designation = r.designation
+      if (r.faculty_type && r.faculty_type !== (old?.faculty_type ?? match.type)) update.faculty_type = r.faculty_type
+      updates.set(match.emp_id, update)
     }
 
-    console.log(`[TargetImport] Parsed: ${toImport.length} to import, ${skipped} skipped, ${unmatched.length} unmatched`)
-
-    // Optionally replace existing targets for this year
-    if (replace && toImport.length > 0) {
-      const { error: delError } = await admin
-        .from('faculty_publication_targets')
-        .delete()
-        .eq('academic_year', academic_year)
-      if (delError) throw new Error(`Delete failed: ${delError.message}`)
-      console.log(`[TargetImport] Deleted existing targets for academic_year=${academic_year}`)
+    if (updates.size === 0) {
+      return NextResponse.json({
+        error: 'No row could be matched to a faculty member, so nothing was changed.',
+        sheet_used: parsed.sheet, unmatched, errors: parsed.errors,
+      }, { status: 400 })
     }
 
-    // Upsert in batches of 200
-    let imported = 0
-    const batchSize = 200
-    for (let i = 0; i < toImport.length; i += batchSize) {
-      const batch = toImport.slice(i, i + batchSize)
-      const { error: upsertError } = await admin
-        .from('faculty_publication_targets')
-        .upsert(batch, { onConflict: 'emp_id,academic_year' })
-      if (upsertError) throw new Error(`Upsert failed at batch ${i}: ${upsertError.message}`)
-      imported += batch.length
-    }
+    // ── Write ────────────────────────────────────────────────────────────────
+    const list = [...updates.values()].map(({ row, ...u }) => u)
+    const { created, updated } = await upsertTargets(academic_year, list, {
+      setBy: auth.id,
+      fillMissing: mode === 'replace' ? 'zero' : 'existing',
+    })
+    const removed = mode === 'replace' ? await removeTargetsExcept(academic_year, list.map(u => u.emp_id)) : 0
+
+    console.log(`[TargetImport] ${academic_year} ${mode}: sheet ${JSON.stringify(parsed.sheet)}, ${created} created, ${updated} updated, ${removed} removed, ${unmatched.length} unmatched, ${parsed.errors.length} errors`)
 
     return NextResponse.json({
       success: true,
       academic_year,
-      imported,
+      mode,
+      sheet_used: parsed.sheet,
+      columns: parsed.columns,
+      imported: list.length,
+      created,
+      updated,
+      removed,
       skipped,
-      unmatched_count: unmatched.length,
-      unmatched, // Full list — never silently dropped
-      replaced: replace,
-      sheet_used: totalSheet.name,
+      unmatched,
+      errors: parsed.errors,
+      warnings,
     })
   } catch (err: any) {
     console.error('[TargetImport] Error:', err.message)

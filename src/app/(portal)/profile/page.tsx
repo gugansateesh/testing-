@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { checkIncentiveEligibility } from '@/lib/incentiveEligibility'
+import { TARGET_FIELDS, formatTargetValue } from '@/lib/facultyTargetFields'
 import { useFaculty } from '@/context/FacultyContext'
 import {
   User, FileText, Wallet, FlaskConical, TrendingUp, GraduationCap,
@@ -170,7 +171,9 @@ export default function ProfilePage() {
         if (reqData) setProfileReq(reqData)
 
         // Fetch publication target
-        fetch('/api/profile/publication-target?academic_year=2026')
+        fetch('/api/profile/publication-target', {
+          headers: { Authorization: `Bearer ${session.access_token}` }
+        })
           .then(res => res.json())
           .then(data => {
             if (!data.error) setTargetData(data)
@@ -411,7 +414,7 @@ export default function ProfilePage() {
                   <Target className="w-6 h-6 text-white" />
                 </div>
                 <div>
-                  <h2 className="font-black text-slate-800 text-lg">Publication Target ({targetData.target.academic_year})</h2>
+                  <h2 className="font-black text-slate-800 text-lg">Research Targets ({targetData.target.academic_year})</h2>
                   <p className="text-xs text-slate-500 font-bold uppercase tracking-wider mt-1">Track your annual research goals</p>
                 </div>
               </div>
@@ -447,6 +450,24 @@ export default function ProfilePage() {
                 </div>
               ))}
             </div>
+
+            {TARGET_FIELDS.some(f => !f.publication && targetData.target[f.key] > 0) && (
+              <div className="px-8 pb-8 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+                {TARGET_FIELDS.filter(f => !f.publication && targetData.target[f.key] > 0).map(f => {
+                  const t = targetData.target[f.key]
+                  const a = targetData.achievement[f.achieved]
+                  return (
+                    <div key={f.key} className="p-4 rounded-2xl bg-slate-50 border border-slate-100">
+                      <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">{f.label.replace(' (Rs)', '')}</div>
+                      <div className={`text-lg font-black ${a >= t ? 'text-green-600' : 'text-slate-800'}`}>
+                        {formatTargetValue(a, f.money)}
+                      </div>
+                      <div className="text-xs text-slate-400 font-medium">of {formatTargetValue(t, f.money)}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
 
