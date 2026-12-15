@@ -137,7 +137,7 @@ export default function SupervisorsReportPage() {
       await fetchSupervisors(activeSupYear, activeDept, startDate, endDate, token)
 
       if (res.ok) {
-        let msg = `Import API Returned OK.\nMode: ${result.mode}\nImported: ${result.imported}\nDeleted: ${result.deleted || 0}\nSkipped: ${result.skipped}\n\nSheets:\n`
+        let msg = `Import API Returned OK.\nMode: ${result.mode}\nImported: ${result.imported}\nUpdated: ${result.updated || 0}\nDeleted: ${result.deleted || 0}\nSkipped: ${result.skipped}\n\nSheets:\n`
         if (result.sheets) {
           result.sheets.forEach((s: any) => {
             msg += `- ${s.name}: ${s.skipped ? 'Skipped' : `Parsed ${s.rowsParsed} (found ${s.rowsFound}, skipped ${s.rowsSkipped}). Error: ${s.error || 'none'}`}\n`
@@ -194,7 +194,7 @@ export default function SupervisorsReportPage() {
           <div className="flex items-center gap-3">
             <input 
               type="file" 
-              accept=".xlsx,.xls" 
+              accept=".xlsx" 
               ref={fileInputRef}
               onChange={handleImport}
               className="hidden" 

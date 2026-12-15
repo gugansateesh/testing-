@@ -79,10 +79,11 @@ export async function GET(request: Request) {
       all('research_grants', 'department, academic_year, grant_amount', q => deptFilter ? q.eq('department', deptFilter) : q),
       all('legacy_incentives', 'department, received_amount, amount_credited_date, submitted_date, date_of_publication, incentive_year', q => deptFilter ? q.eq('department', deptFilter) : q),
       all('legacy_consultancy', 'department, academic_year, project_date, amount', q => deptFilter ? q.eq('department', deptFilter) : q),
-      // 6. PhD Holders
-      all('master_faculty', 'dept', q => {
-        q = q.eq('type', 'Doctorate')
-        if (deptFilter) q = q.eq('dept', deptFilter)
+      // 6. PhD Holders — from the PhD holders roster (is_phd), not master_faculty.type,
+      // which marks nearly every faculty member as 'Doctorate'. One roster year is used below.
+      all('legacy_phd_holders', 'dept, academic_year', q => {
+        q = q.eq('is_phd', true)
+        if (deptFilter) q = q.ilike('dept', deptFilter)
         return q
       }),
       // Supervisors and Scholars
@@ -320,8 +321,14 @@ export async function GET(request: Request) {
       if (gYear) grantAmountByYear[gYear] = (grantAmountByYear[gYear] || 0) + amt
     })
 
+    // Roster year: the selected year if it has a roster, else the latest earlier
+    // roster year, else the latest roster year
+    const rosterYears = [...new Set((phds || []).map(p => String(p.academic_year)))].sort()
+    const phdRosterYear = (yearFilter && rosterYears.includes(yearFilter))
+      ? yearFilter
+      : [...rosterYears].reverse().find(y => !yearFilter || y <= yearFilter) ?? rosterYears[rosterYears.length - 1] ?? null
     const phdByDept = initDeptRecord()
-    phds?.forEach(p => {
+    phds?.filter(p => String(p.academic_year) === phdRosterYear).forEach(p => {
       if (p.dept) {
         const d = normalizeDept(p.dept)
         phdByDept[d] = (phdByDept[d] || 0) + 1
@@ -391,7 +398,8 @@ export async function GET(request: Request) {
           byYear: formatData(grantAmountByYear)
         },
         phds: {
-          byDept: formatData(phdByDept)
+          byDept: formatData(phdByDept),
+          rosterYear: phdRosterYear,
         },
         supervisors: {
           byDept: formatData(supervisorsByDept),
