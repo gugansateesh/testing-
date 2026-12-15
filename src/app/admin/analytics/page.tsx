@@ -607,7 +607,7 @@ export default function AnalyticsDashboard() {
                   <div className="flex items-center justify-between mb-6">
                     <div>
                       <h2 className="text-lg font-bold text-slate-850 dark:text-white">PhD Holders Distribution &middot; Total: {totalPhds.toLocaleString('en-IN')}</h2>
-                      <p className="text-xs font-semibold text-slate-450 dark:text-slate-500 mt-0.5">Faculty with doctorates across departments</p>
+                      <p className="text-xs font-semibold text-slate-450 dark:text-slate-500 mt-0.5">Faculty with doctorates across departments{data?.phds?.rosterYear ? ` (PhD holders roster ${data.phds.rosterYear})` : ''}</p>
                     </div>
                     <div className="w-9 h-9 rounded-xl bg-pink-500/10 flex items-center justify-center border border-pink-500/20">
                       <Users className="w-4 h-4 text-pink-500 dark:text-pink-400" />

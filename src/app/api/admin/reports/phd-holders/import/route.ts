@@ -1,16 +1,32 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase'
-import { verifyToken, extractToken, adminGuard } from '@/lib/verifyAuth'
+import { adminGuard } from '@/lib/verifyAuth'
 import { parseSpreadsheetRows } from '@/lib/importSpreadsheet'
+import { fetchAllRows } from '@/lib/fetchAllRows'
+import { normalizePersonName } from '@/lib/facultyTargetStats'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
+// Accepts both the faculty details sheet ("Emp.ID", "Dept.", "Type") and this
+// page's own export ("Emp ID", "Dept", "PhD Holder").
 const PHD_COLUMN_MAP = {
-  s_no: 'S.No',
-  dept: 'Dept',
-  name: 'Name of the Faculty',
-  emp_id: 'Emp.ID'
+  s_no: ['S.No', 'S. No', 'Sl.No', 'Sl. No'],
+  dept: ['Dept', 'Dept.', 'Department'],
+  name: ['Name of the Faculty', 'Faculty Name', 'Name'],
+  emp_id: ['Emp.ID', 'Emp ID', 'Emp. ID', 'EmpID', 'Employee ID', 'Emp Code', 'Employee Code'],
+  type: ['Type', 'Faculty Type'],
+  is_phd: ['PhD Holder', 'Ph.D Holder', 'Is PhD', 'PhD'],
+}
+
+/**
+ * PhD holder flag, same rule as scripts/seed_phd_holders.mjs: an explicit
+ * PhD Holder column wins; otherwise Type = Doctorate or a "Dr." title.
+ */
+function isPhd(row: { is_phd?: string; type?: string; name: string }): boolean {
+  const flag = String(row.is_phd ?? '').trim().toLowerCase()
+  if (flag) return /^(yes|y|true|1|phd|ph\.d|doctorate)$/.test(flag)
+  return String(row.type ?? '').trim().toLowerCase() === 'doctorate' || /^dr\.?\s/i.test(row.name)
 }
 
 export async function POST(request: Request) {
@@ -18,50 +34,81 @@ export async function POST(request: Request) {
   if (denied) return denied
 
   try {
-    const token = extractToken(request)
-    if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    const auth = await verifyToken(token)
-    if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
     const formData = await request.formData()
     const file = formData.get('file') as File | null
-    const year = formData.get('year') as string || '2026'
+    const year = String(formData.get('year') ?? '').trim()
 
+    if (!/^\d{4}$/.test(year)) return NextResponse.json({ error: 'Choose the academic year before uploading' }, { status: 400 })
     if (!file) return NextResponse.json({ error: 'No file uploaded' }, { status: 400 })
-    if (!file.name.match(/\.(xlsx|xls)$/i)) return NextResponse.json({ error: 'Only Excel files are allowed' }, { status: 400 })
+    if (!/\.xlsx$/i.test(file.name)) return NextResponse.json({ error: 'Only .xlsx files are accepted. Save an .xls file as .xlsx first.' }, { status: 400 })
     if (file.size > 10 * 1024 * 1024) return NextResponse.json({ error: 'File size must be less than 10MB' }, { status: 400 })
 
     const buffer = Buffer.from(await file.arrayBuffer())
-    const { rows } = await parseSpreadsheetRows(buffer, PHD_COLUMN_MAP)
-
-    if (rows.length === 0) return NextResponse.json({ error: 'No valid data found in the spreadsheet' }, { status: 400 })
+    let rows: any[]
+    try {
+      ({ rows } = await parseSpreadsheetRows(buffer, PHD_COLUMN_MAP))
+    } catch (err: any) {
+      return NextResponse.json({ error: `${err.message}. Expected columns: S.No, Emp.ID (or Emp ID), Dept, Name of the Faculty, and Type or PhD Holder.` }, { status: 400 })
+    }
 
     const admin = createAdminClient()
-    
-    // Clean and validate rows
-    const newRows = rows.map(r => ({
-      s_no: parseInt(r.s_no, 10) || null,
-      dept: (r.dept || '').trim(),
-      name: (r.name || '').trim(),
-      emp_id: (r.emp_id || '').trim(),
-      academic_year: year
-    })).filter(r => r.name && r.emp_id) // name and emp_id are required
 
-    if (newRows.length === 0) return NextResponse.json({ error: 'No valid names found in the spreadsheet' }, { status: 400 })
+    // Rows without an Emp ID are matched to master_faculty by name when that is unambiguous
+    const faculty = await fetchAllRows<{ emp_id: string; name: string }>(admin, 'master_faculty', 'emp_id, name')
+    const empByName = new Map<string, string | null>()
+    for (const f of faculty) {
+      const key = normalizePersonName(f.name)
+      if (key) empByName.set(key, empByName.has(key) && empByName.get(key) !== f.emp_id ? null : f.emp_id)
+    }
 
-    // Delete existing records ONLY for the selected year
-    const { error: deleteError } = await admin.from('legacy_phd_holders')
-      .delete()
-      .eq('academic_year', year)
-      
-    if (deleteError) throw deleteError
+    const skipped: string[] = []
+    const seen = new Set<string>()
+    const newRows: any[] = []
+    let matchedByName = 0
+    for (const r of rows) {
+      const name = String(r.name ?? '').trim()
+      if (!name || name.toLowerCase() === 'name of the faculty') continue
+      const sheetEmpId = String(r.emp_id ?? '').trim().toUpperCase()
+      const emp_id = sheetEmpId || empByName.get(normalizePersonName(name)) || ''
+      if (emp_id && !sheetEmpId) matchedByName++
+      if (!emp_id) { skipped.push(`${name}: no Emp ID, and the name does not match exactly one faculty member`); continue }
+      if (seen.has(emp_id)) { skipped.push(`${name}: ${emp_id} appears more than once; first row kept`); continue }
+      seen.add(emp_id)
+      newRows.push({
+        s_no: parseInt(r.s_no, 10) || newRows.length + 1,
+        dept: String(r.dept ?? '').trim(),
+        name,
+        emp_id,
+        is_phd: isPhd({ ...r, name }),
+        academic_year: year,
+      })
+    }
+
+    if (newRows.length === 0) {
+      return NextResponse.json({ error: 'No faculty rows with a name and Emp ID were found in the spreadsheet', skipped }, { status: 400 })
+    }
+
+    // Insert the new roster first, then delete the old rows for this year, so a
+    // failed insert never leaves the year empty.
+    const { data: oldRows, error: oldError } = await admin.from('legacy_phd_holders').select('id').eq('academic_year', year)
+    if (oldError) throw oldError
 
     const { error: insertError } = await admin.from('legacy_phd_holders').insert(newRows)
     if (insertError) throw insertError
 
-    return NextResponse.json({ 
+    const oldIds = (oldRows ?? []).map(r => r.id)
+    for (let i = 0; i < oldIds.length; i += 200) {
+      const { error: deleteError } = await admin.from('legacy_phd_holders').delete().in('id', oldIds.slice(i, i + 200))
+      if (deleteError) throw deleteError
+    }
+
+    return NextResponse.json({
       replaced: newRows.length,
-      errors: [] 
+      phd_holders: newRows.filter(r => r.is_phd).length,
+      removed: oldIds.length,
+      matched_by_name: matchedByName,
+      skipped,
+      errors: [],
     })
 
   } catch (error: any) {

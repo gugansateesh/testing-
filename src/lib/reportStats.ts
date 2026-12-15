@@ -8,19 +8,24 @@ export async function getReportsOverviewStats(admin: SupabaseClient) {
   const legacyPubsPromise = admin.from('legacy_publications').select('*', { count: 'exact', head: true }).limit(1)
   const legacyPatentsPromise = admin.from('legacy_patents').select('*', { count: 'exact', head: true }).limit(1)
   
-  // Query PhD holders and total roster for current academic year (2026)
-  const legacyPhd2026Promise = admin
+  // PhD holders and total roster for the latest year in the PhD holders roster
+  const latestRosterYearPromise = Promise.resolve(admin
     .from('legacy_phd_holders')
-    .select('*', { count: 'exact', head: true })
-    .eq('academic_year', '2026')
-    .eq('is_phd', true)
+    .select('academic_year')
+    .order('academic_year', { ascending: false })
     .limit(1)
+    .maybeSingle())
+    .then(({ data }) => data?.academic_year ?? null)
 
-  const legacyTotal2026Promise = admin
-    .from('legacy_phd_holders')
-    .select('*', { count: 'exact', head: true })
-    .eq('academic_year', '2026')
-    .limit(1)
+  const rosterCount = (phdOnly: boolean) => latestRosterYearPromise.then(async (year): Promise<{ count: number | null }> => {
+    if (year === null) return { count: null }
+    let q = admin.from('legacy_phd_holders').select('*', { count: 'exact', head: true }).eq('academic_year', year)
+    if (phdOnly) q = q.eq('is_phd', true)
+    const { count } = await q.limit(1)
+    return { count }
+  })
+  const legacyPhd2026Promise = rosterCount(true)
+  const legacyTotal2026Promise = rosterCount(false)
 
   const totalFacultyPromise = admin.from('master_faculty').select('*', { count: 'exact', head: true }).limit(1)
   const legacySupervisorsPromise = admin.from('legacy_research_supervisors').select('*', { count: 'exact', head: true }).limit(1)

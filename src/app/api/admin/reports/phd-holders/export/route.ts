@@ -126,7 +126,7 @@ export async function GET(request: Request) {
     const workbook = new ExcelJS.Workbook()
     const ws = workbook.addWorksheet('PhD Holders')
 
-    const headers = ['S.No', 'Dept', 'Emp ID', 'Name of the Faculty', 'Email', 'Phone Number']
+    const headers = ['S.No', 'Dept', 'Emp ID', 'Name of the Faculty', 'PhD Holder', 'Email', 'Phone Number']
     
     const headerRow = ws.addRow(headers)
     headerRow.eachCell((cell) => {
@@ -141,12 +141,12 @@ export async function GET(request: Request) {
     })
     headerRow.height = 30
 
-    const colWidths = [10, 18, 16, 36, 34, 20]
+    const colWidths = [10, 18, 16, 36, 14, 34, 20]
     colWidths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
 
     ;(data || []).forEach((row, idx) => {
       ws.addRow([
-        idx + 1, row.dept || '', row.emp_id || '', row.name || '', row.email || '', row.phone || ''
+        idx + 1, row.dept || '', row.emp_id || '', row.name || '', row.is_phd ? 'Yes' : 'No', row.email || '', row.phone || ''
       ])
     })
 

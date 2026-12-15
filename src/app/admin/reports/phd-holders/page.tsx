@@ -120,10 +120,11 @@ export default function PhdHoldersReportPage() {
 
       const result = await res.json()
       if (res.ok) {
-        alert(`Import successful! Roster for ${activeYear} updated with ${result.replaced} records.`)
+        const skippedNote = result.skipped?.length ? `\n\n${result.skipped.length} row(s) not imported:\n${result.skipped.slice(0, 15).join('\n')}` : ''
+        alert(`Import successful! Roster for ${activeYear} updated with ${result.replaced} records (${result.phd_holders} PhD holders).${result.matched_by_name ? `\n${result.matched_by_name} row(s) had no Emp ID and were matched to the faculty list by name.` : ''}${skippedNote}`)
         await fetchRoster(activeDept, activeYear, phdOnly, token)
       } else {
-        alert(result.error || 'Failed to import')
+        alert((result.error || 'Failed to import') + (result.skipped?.length ? `\n\n${result.skipped.slice(0, 15).join('\n')}` : ''))
       }
     } catch (err) {
       console.error(err)
@@ -167,7 +168,7 @@ export default function PhdHoldersReportPage() {
               <Download className="w-4 h-4 text-slate-400 dark:text-slate-300" /> Export Excel
             </button>
             
-            <input type="file" accept=".xlsx,.xls" className="hidden" ref={fileInputRef} onChange={handleImport} />
+            <input type="file" accept=".xlsx" className="hidden" ref={fileInputRef} onChange={handleImport} />
             <button 
               onClick={() => fileInputRef.current?.click()} 
               disabled={importing}
