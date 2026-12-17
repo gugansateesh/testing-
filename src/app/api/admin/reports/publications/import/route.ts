@@ -104,9 +104,21 @@ export async function POST(request: Request) {
     let skippedEmpty = 0
     let skippedExact = 0
 
+    // When the sheet numbers its rows, only numbered rows are publications. A row
+    // with no S.No (a note or a stray line pasted below the table) is not imported,
+    // so the record count matches the S.No count in the file.
+    const hasSerial = (r: any) => r.s_no !== undefined && r.s_no !== null && String(r.s_no).trim() !== ''
+    const fileUsesSerials = rows.some(hasSerial)
+    const unnumbered: string[] = []
+
     console.log(`[Import Publications] Total rows parsed from file: ${rows.length}`)
 
     for (const row of rows) {
+      if (fileUsesSerials && !hasSerial(row)) {
+        if (row.title || row.doi || row.authors) unnumbered.push(String(row.title || row.doi || row.authors).trim().slice(0, 120))
+        else skippedEmpty++
+        continue
+      }
       if (row.year) row.year = parseInt(row.year, 10) || null
       if (row.s_no) row.s_no = parseInt(row.s_no, 10) || null
       if (row.department) row.department = row.department.toString().trim().toUpperCase()
@@ -167,7 +179,7 @@ export async function POST(request: Request) {
     }
 
     console.log(`[Import Publications] Valid rows to insert: ${newRows.length} (duplicates marked: ${duplicateCount})`)
-    console.log(`[Import Publications] Skipped: empty=${skippedEmpty}, exact_matches=${skippedExact}`)
+    console.log(`[Import Publications] Skipped: empty=${skippedEmpty}, exact_matches=${skippedExact}, no_s_no=${unnumbered.length}`)
 
     // Batch insert in chunks of 500
     const BATCH_SIZE = 500
@@ -182,7 +194,8 @@ export async function POST(request: Request) {
       deleted: deletedCount,
       imported: newRows.length, 
       duplicates: duplicateCount,
-      skipped: skipped + skippedEmpty + skippedExact,
+      skipped: skipped + skippedEmpty + skippedExact + unnumbered.length,
+      skipped_no_serial: unnumbered,
       errors: [] 
     })
 

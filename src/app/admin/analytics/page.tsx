@@ -41,7 +41,8 @@ export default function AnalyticsDashboard() {
         if (deptFilter) params.append('department', deptFilter)
         
         const res = await fetch(`/api/admin/analytics?${params.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` }
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
         })
         const result = await res.json()
         if (result.success) {
