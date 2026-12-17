@@ -24,6 +24,21 @@ const CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
   CATEGORIES.map(c => [c.key, c.label])
 )
 
+// A profile edit request stores each change as requested_<field> / previous_<field>
+const PROFILE_CHANGE_FIELDS = [
+  { key: 'name', label: 'Name' },
+  { key: 'designation', label: 'Designation' },
+  { key: 'dept', label: 'Department' },
+  { key: 'type', label: 'Type' },
+] as const
+
+function profileChanges(req: any): string {
+  const parts = PROFILE_CHANGE_FIELDS
+    .filter(f => req?.[`requested_${f.key}`])
+    .map(f => `${f.label}: ${req[`previous_${f.key}`] || '—'} → ${req[`requested_${f.key}`]}`)
+  return parts.length ? parts.join(', ') : 'No field changes listed'
+}
+
 const emptyForm = {
   id: '',
   category: 'workshops',
@@ -64,6 +79,7 @@ export default function AdminAnnouncementsPage() {
     try {
       const res = await fetch(`/api/admin/profile-edit-requests/${id}/approve`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
       if (res.ok) setProfileRequests(prev => prev.filter(req => req.id !== id))
+      else alert((await res.json().catch(() => ({}))).error || 'Failed to approve the request')
     } finally { setProfileActionLoading(null) }
   }
 
@@ -73,6 +89,7 @@ export default function AdminAnnouncementsPage() {
     try {
       const res = await fetch(`/api/admin/profile-edit-requests/${id}/reject`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: profileRejectReason }) })
       if (res.ok) { setProfileRequests(prev => prev.filter(req => req.id !== id)); setProfileRejectingId(null); setProfileRejectReason(''); }
+      else alert((await res.json().catch(() => ({}))).error || 'Failed to reject the request')
     } finally { setProfileActionLoading(null) }
   }
 
@@ -296,21 +313,21 @@ export default function AdminAnnouncementsPage() {
                   )}
                 </button>
                 {showProfilePopover && (
-                  <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#ffffff] rounded-2xl shadow-xl border border-slate-200 z-50 overflow-hidden">
-                    <div className="bg-slate-50 dark:bg-[#f8fafc] px-4 py-3 border-b border-slate-100 flex justify-between items-center">
-                      <h3 className="font-bold text-slate-800 dark:text-[#1e293b] text-sm">Profile Updates</h3>
+                  <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-[#1E293B] rounded-2xl shadow-xl border border-slate-200 z-50 overflow-hidden">
+                    <div className="bg-slate-50 dark:bg-[#243347] px-4 py-3 border-b border-slate-100 flex justify-between items-center">
+                      <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">Profile Updates</h3>
                       <button onClick={() => setShowProfilePopover(false)} className="text-slate-400 hover:text-slate-600"><CloseIcon className="w-4 h-4"/></button>
                     </div>
                     <div className="max-h-80 overflow-y-auto">
                       {profileRequests.length === 0 ? (
-                        <div className="p-6 text-center text-slate-500 dark:text-[#64748b] text-sm">No pending requests.</div>
+                        <div className="p-6 text-center text-slate-500 dark:text-slate-400 text-sm">No pending requests.</div>
                       ) : (
                         <div className="divide-y divide-slate-100">
                           {profileRequests.map(req => (
                             <div key={req.id} className="p-4 text-sm">
-                              <div className="font-bold text-slate-800 dark:text-[#1e293b]">{req.faculty_name || req.master_faculty?.employee_name} <span className="font-normal text-slate-500 dark:text-[#64748b]">({req.emp_id})</span></div>
-                              <div className="text-xs text-slate-500 dark:text-[#64748b] mt-1 mb-3">
-                                {Object.entries(req.requested_changes).map(([k,v]) => `${k}: ${v}`).join(', ')}
+                              <div className="font-bold text-slate-800 dark:text-slate-100">{req.faculty_name || req.previous_name || '—'} <span className="font-normal text-slate-500 dark:text-slate-400">({req.emp_id})</span></div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-3">
+                                {profileChanges(req)}
                               </div>
                               {profileRejectingId === req.id ? (
                                 <div className="flex flex-col gap-2">
@@ -331,7 +348,7 @@ export default function AdminAnnouncementsPage() {
                         </div>
                       )}
                     </div>
-                    <div className="p-3 bg-slate-50 dark:bg-[#f8fafc] border-t border-slate-100 text-center">
+                    <div className="p-3 bg-slate-50 dark:bg-[#243347] border-t border-slate-100 text-center">
                       <a href="/admin/profile-requests" className="text-xs font-bold text-indigo-600 hover:text-indigo-700">View all requests →</a>
                     </div>
                   </div>
@@ -453,7 +470,7 @@ export default function AdminAnnouncementsPage() {
           ) : (
               <div className="flex flex-col gap-4">
                 {/* Table Header (Desktop Only) */}
-                <div className="hidden lg:grid grid-cols-[140px_minmax(200px,2fr)_minmax(140px,1fr)_100px_90px_120px] gap-4 px-6 py-4 bg-slate-50 dark:bg-[#f8fafc] border border-slate-100 rounded-2xl text-xs font-bold text-slate-500 dark:text-[#64748b] uppercase tracking-wider items-center shadow-sm">
+                <div className="hidden lg:grid grid-cols-[140px_minmax(200px,2fr)_minmax(140px,1fr)_100px_90px_120px] gap-4 px-6 py-4 bg-slate-50 dark:bg-[#243347] border border-slate-100 rounded-2xl text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider items-center shadow-sm">
                   <div>Category</div>
                   <div>Announcement</div>
                   <div>Important Dates</div>
@@ -470,7 +487,7 @@ export default function AdminAnnouncementsPage() {
                     return (
                       <div
                         key={a.id}
-                        className={`group relative bg-white dark:bg-[#ffffff] rounded-[20px] border border-slate-100 shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden lg:grid lg:grid-cols-[140px_minmax(200px,2fr)_minmax(140px,1fr)_100px_90px_120px] lg:items-center gap-4 p-5 lg:px-6 lg:py-4 ${!a.is_active && 'opacity-80 grayscale-[0.2]'}`}
+                        className={`group relative bg-white dark:bg-[#1E293B] rounded-[20px] border border-slate-100 shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden lg:grid lg:grid-cols-[140px_minmax(200px,2fr)_minmax(140px,1fr)_100px_90px_120px] lg:items-center gap-4 p-5 lg:px-6 lg:py-4 ${!a.is_active && 'opacity-80 grayscale-[0.2]'}`}
                       >
                         {/* Category */}
                         <div className="mb-3 lg:mb-0 flex items-center">
@@ -482,11 +499,11 @@ export default function AdminAnnouncementsPage() {
 
                         {/* Title & Body */}
                         <div className="mb-3 lg:mb-0 flex flex-col gap-1.5 min-w-0">
-                          <h3 className="font-bold text-slate-800 dark:text-[#1e293b] text-sm lg:text-base leading-snug group-hover:text-[#0A3D8F] dark:group-hover:text-[#0A3D8F] transition-colors pr-2">
+                          <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm lg:text-base leading-snug group-hover:text-[#0A3D8F] dark:group-hover:text-[#0A3D8F] transition-colors pr-2">
                             {a.title}
                           </h3>
                           {a.body && (
-                            <p className="text-slate-500 dark:text-[#64748b] text-xs line-clamp-1 truncate max-w-full" title={a.body}>
+                            <p className="text-slate-500 dark:text-slate-400 text-xs line-clamp-1 truncate max-w-full" title={a.body}>
                               {a.body}
                             </p>
                           )}
@@ -495,17 +512,17 @@ export default function AdminAnnouncementsPage() {
                         {/* Dates */}
                         <div className="mb-4 lg:mb-0 flex flex-wrap gap-1.5 lg:flex-col lg:gap-1.5">
                           {a.start_date && (
-                            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-[#475569] bg-slate-50 dark:bg-[#f8fafc] px-2 py-1 rounded-md border border-slate-100 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#243347] px-2 py-1 rounded-md border border-slate-100 whitespace-nowrap">
                               <span>🚀</span> {new Date(a.start_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                             </div>
                           )}
                           {a.registration_end_date && (
-                            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-[#475569] bg-slate-50 dark:bg-[#f8fafc] px-2 py-1 rounded-md border border-slate-100 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#243347] px-2 py-1 rounded-md border border-slate-100 whitespace-nowrap">
                               <span>📝</span> Reg: {new Date(a.registration_end_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
                             </div>
                           )}
                           {a.event_date && (
-                            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-[#475569] bg-slate-50 dark:bg-[#f8fafc] px-2 py-1 rounded-md border border-slate-100 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#243347] px-2 py-1 rounded-md border border-slate-100 whitespace-nowrap">
                               <CalendarDays className="w-3 h-3 text-slate-400" /> {new Date(a.event_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
                             </div>
                           )}

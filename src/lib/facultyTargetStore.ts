@@ -9,6 +9,7 @@
 import { createAdminClient } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAllRows'
 import { TARGET_FIELDS, type TargetKey } from '@/lib/facultyTargetFields'
+import { targetSourceYear } from '@/lib/facultyTargetStats'
 
 export interface TargetUpdate {
   emp_id: string
@@ -21,6 +22,32 @@ export interface TargetUpdate {
 const BATCH = 200
 
 /**
+ * A year without target rows shows the targets carried over from the latest
+ * earlier year. Before the first change to such a year, copy those rows into
+ * it, so the change applies on top of them instead of replacing them.
+ * Returns the number of rows copied (0 when the year already has rows).
+ */
+export async function materializeTargetYear(academic_year: string, setBy: string): Promise<number> {
+  const source = await targetSourceYear(academic_year)
+  if (!source || source === academic_year) return 0
+  const admin = createAdminClient()
+  const rows = await fetchAllRows<any>(admin, 'faculty_publication_targets', '*', q => q.eq('academic_year', source))
+  const now = new Date().toISOString()
+  const copies = rows.map(r => {
+    const rec: Record<string, any> = { emp_id: r.emp_id, academic_year, set_by: setBy, updated_at: now, designation: r.designation ?? null, faculty_type: r.faculty_type ?? null }
+    for (const f of TARGET_FIELDS) rec[f.key] = Number(r[f.key]) || 0
+    return rec
+  })
+  for (let i = 0; i < copies.length; i += BATCH) {
+    const { error } = await admin
+      .from('faculty_publication_targets')
+      .upsert(copies.slice(i, i + BATCH), { onConflict: 'emp_id,academic_year', ignoreDuplicates: true })
+    if (error) throw new Error(`Copying ${source} targets to ${academic_year} failed: ${error.message}`)
+  }
+  return copies.length
+}
+
+/**
  * Create or update target rows for one year.
  *   fillMissing 'existing': targets not in `values` keep their stored value
  *   fillMissing 'zero':     targets not in `values` become 0
@@ -31,6 +58,7 @@ export async function upsertTargets(
   opts: { setBy: string; fillMissing: 'existing' | 'zero' }
 ): Promise<{ created: number; updated: number }> {
   if (updates.length === 0) return { created: 0, updated: 0 }
+  await materializeTargetYear(academic_year, opts.setBy)
   const admin = createAdminClient()
   const existingRows = await fetchAllRows<any>(admin, 'faculty_publication_targets', '*', q => q.eq('academic_year', academic_year))
   const existing = new Map(existingRows.map(r => [r.emp_id, r]))

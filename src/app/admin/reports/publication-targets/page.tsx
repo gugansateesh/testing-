@@ -68,6 +68,7 @@ export default function FacultyTargetsPage() {
   const [deptSummary, setDeptSummary] = useState<any[]>([])
   const [departments, setDepartments] = useState<string[]>([])
   const [summary, setSummary] = useState({ percent_met: 0, count_met: 0, total_with_target: 0, count_no_target: 0 })
+  const [carriedFrom, setCarriedFrom] = useState<string | null>(null)
   const [diagnostics, setDiagnostics] = useState<{ unmatched: Record<string, number>; errors: string[] } | null>(null)
   const [years, setYears] = useState<string[]>([])
   const [academicYear, setAcademicYear] = useState<string | null>(null)
@@ -107,6 +108,7 @@ export default function FacultyTargetsPage() {
       setDepartments(json.departments || [])
       setSummary(json.summary)
       setDiagnostics(json.diagnostics || null)
+      setCarriedFrom(json.carried_from || null)
       setYears(json.years || [])
       setAcademicYear(json.academic_year)
       setEdits({})
@@ -404,6 +406,12 @@ export default function FacultyTargetsPage() {
         {loadError && (
           <div className="rounded-xl border border-red-200 bg-red-50 dark:bg-red-900/20 dark:border-red-800 p-4 text-sm text-red-700 dark:text-red-300">
             Could not load targets: {loadError}
+          </div>
+        )}
+
+        {carriedFrom && !loading && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50 dark:bg-blue-900/20 dark:border-blue-800 p-4 text-sm text-blue-800 dark:text-blue-200">
+            No targets have been set for {academicYear} yet, so the {carriedFrom} targets apply. Editing, deleting or uploading targets for {academicYear} saves a {academicYear} copy, and later changes to {carriedFrom} no longer affect {academicYear}.
           </div>
         )}
 

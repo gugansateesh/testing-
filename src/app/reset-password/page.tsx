@@ -57,7 +57,7 @@ export default function ResetPasswordPage() {
           <div className="bg-white dark:bg-[#1E293B] rounded-[2rem] border border-white dark:border-slate-600/50 shadow-[0_8px_40px_rgb(0,0,0,0.06)] dark:shadow-[0_8px_40px_rgb(0,0,0,0.3)] overflow-hidden ring-1 ring-slate-900/5 dark:ring-slate-700/50">
             <div className="px-10 pt-12 pb-6 text-center">
               <div className="flex justify-center mb-8">
-                <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="object-contain h-14 w-auto dark:brightness-110" priority />
+                <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="object-contain h-14 w-auto dark:bg-white dark:rounded-xl dark:px-3 dark:py-1.5" priority />
               </div>
               <div className="flex justify-center mb-4">
                 <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700/50 flex items-center justify-center">

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { verifyToken, extractToken, requireAdmin, type AuthResult } from '@/lib/verifyAuth'
 import { getTargetReport, getTargetYears } from '@/lib/facultyTargetStats'
-import { upsertTargets, removeTarget, type TargetUpdate } from '@/lib/facultyTargetStore'
+import { upsertTargets, removeTarget, materializeTargetYear, type TargetUpdate } from '@/lib/facultyTargetStore'
 import { TARGET_FIELDS, isValidTargetYear } from '@/lib/facultyTargetFields'
 
 export const dynamic = 'force-dynamic'
@@ -100,6 +100,8 @@ export async function DELETE(request: Request) {
   }
 
   try {
+    // A carried-over year first gets its own copy, so only this faculty member is removed
+    await materializeTargetYear(academic_year, auth.id)
     const removed = await removeTarget(academic_year, emp_id)
     return NextResponse.json({ success: true, removed })
   } catch (err: any) {

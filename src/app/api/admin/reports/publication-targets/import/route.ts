@@ -4,7 +4,7 @@ import { fetchAllRows } from '@/lib/fetchAllRows'
 import { verifyToken, extractToken, requireAdmin } from '@/lib/verifyAuth'
 import { parseTargetWorkbook } from '@/lib/targetSpreadsheet'
 import { normalizePersonName } from '@/lib/facultyTargetStats'
-import { upsertTargets, removeTargetsExcept, type TargetUpdate } from '@/lib/facultyTargetStore'
+import { upsertTargets, removeTargetsExcept, materializeTargetYear, type TargetUpdate } from '@/lib/facultyTargetStore'
 import { TARGET_FIELDS, isValidTargetYear } from '@/lib/facultyTargetFields'
 
 export const dynamic = 'force-dynamic'
@@ -23,8 +23,8 @@ export const revalidate = 0
  *                               only the cells that have a value
  *
  * Faculty are matched by Emp ID, else by name (titles, spacing and punctuation
- * ignored; the Dept column breaks ties between equal names). Nothing is
- * written when no row matches. Every row that is not imported is returned
+ * ignored; the Dept column breaks ties between equal names). No target changes
+ * when no row matches. Every row that is not imported is returned
  * with the reason.
  */
 export async function POST(request: Request) {
@@ -63,6 +63,10 @@ export async function POST(request: Request) {
       if (key) byName.set(key, [...(byName.get(key) ?? []), f])
     }
     const deptKey = (d: string | null | undefined) => String(d ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+    // A year showing targets carried over from an earlier year gets its own copy
+    // first, so merge mode changes only the faculty in the sheet
+    await materializeTargetYear(academic_year, auth.id)
 
     // Faculty who already have a row this year; all-zero rows are not created for the others
     const { data: existingRows, error: existingError } = await admin

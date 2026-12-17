@@ -11,7 +11,10 @@
  * DO NOT reimplement this logic elsewhere — duplicated stat logic has caused
  * bugs on multiple other pages in this project.
  *
- * Targets are stored per calendar year (academic_year = '2026'). Achievement is
+ * Targets are stored per calendar year (academic_year = '2026'). A year with no
+ * target rows of its own uses the latest earlier year's targets (carried over,
+ * see targetSourceYear); the first save, upload or delete for that year copies
+ * them into it (facultyTargetStore.materializeTargetYear). Achievement is
  * always computed live; the *_achieved_static columns (2026 Excel snapshot)
  * are no longer read.
  *
@@ -136,18 +139,33 @@ export function currentTargetYear(): string {
   return String(new Date().getFullYear())
 }
 
-/**
- * Years to offer in the year pickers: every year that has targets, plus the
- * current and next year. defaultYear is the current year when it has targets,
- * else the latest earlier year with targets, else the current year.
- */
-export async function getTargetYears(): Promise<{ years: string[]; defaultYear: string }> {
+/** Years that have target rows of their own, ascending. */
+async function yearsWithTargets(): Promise<string[]> {
   const admin = createAdminClient()
   const rows = await fetchAllRows<{ academic_year: string }>(admin, 'faculty_publication_targets', 'academic_year')
-  const withTargets = new Set(rows.map(r => r.academic_year).filter(isValidTargetYear))
+  return [...new Set(rows.map(r => r.academic_year).filter(isValidTargetYear))].sort()
+}
+
+/**
+ * Year whose target rows apply to `year`: the year itself when it has rows,
+ * else the latest earlier year with rows (targets carry over to later years
+ * until that year gets its own), else null.
+ */
+export async function targetSourceYear(year: string): Promise<string | null> {
+  const years = await yearsWithTargets()
+  if (years.includes(year)) return year
+  return years.filter(y => y < year).pop() ?? null
+}
+
+/**
+ * Years to offer in the year pickers: every year that has targets, plus the
+ * current and next year. defaultYear is the current year (it carries over
+ * earlier targets when it has none), unless every target is in a later year.
+ */
+export async function getTargetYears(): Promise<{ years: string[]; defaultYear: string }> {
+  const withTargets = await yearsWithTargets()
   const current = currentTargetYear()
-  const earlier = [...withTargets].filter(y => y <= current).sort()
-  const defaultYear = withTargets.has(current) ? current : earlier[earlier.length - 1] ?? current
+  const defaultYear = withTargets.length === 0 || withTargets.some(y => y <= current) ? current : withTargets[0]
   const years = new Set([...withTargets, current, String(Number(current) + 1)])
   return { years: [...years].sort((a, b) => b.localeCompare(a)), defaultYear }
 }
@@ -155,9 +173,11 @@ export async function getTargetYears(): Promise<{ years: string[]; defaultYear: 
 async function computeTargets(
   academic_year: string,
   opts: { includeNoTarget?: boolean; empId?: string }
-): Promise<{ rows: FacultyTargetWithAchievement[]; diagnostics: TargetDiagnostics }> {
+): Promise<{ rows: FacultyTargetWithAchievement[]; diagnostics: TargetDiagnostics; sourceYear: string | null }> {
   const admin = createAdminClient()
   const year = parseInt(academic_year, 10)
+  // Targets come from this year, or are carried over from the latest earlier year
+  const sourceYear = await targetSourceYear(academic_year)
   const legacyAcYear = `${year - 1}-${year}` // e.g. '2025-2026'
   const { empId } = opts
   const diagnostics: TargetDiagnostics = { unmatched: { patents: 0, consultancy: 0, funding: 0 }, errors: [] }
@@ -173,13 +193,13 @@ async function computeTargets(
   // All faculty are needed even for one emp_id, to detect shared names.
   const allFaculty = await fetchAllRows<any>(admin, 'master_faculty', 'emp_id, name, dept, user_id, designation, type')
   const self = empId ? allFaculty.find(f => f.emp_id === empId) : null
-  if (empId && !self) return { rows: [], diagnostics }
+  if (empId && !self) return { rows: [], diagnostics, sourceYear }
 
   const approvedInYear = (row: any) => String(row.reviewed_at ?? row.created_at ?? '').startsWith(String(year))
 
   const [targets, legacyPubs, subs, patents, legacyConsultancy, legacySeed, liveConsultancy, liveSeed, liveGrants] = await Promise.all([
-    fetchAllRows<any>(admin, 'faculty_publication_targets', '*', q => {
-      q = q.eq('academic_year', academic_year)
+    sourceYear === null ? Promise.resolve([] as any[]) : fetchAllRows<any>(admin, 'faculty_publication_targets', '*', q => {
+      q = q.eq('academic_year', sourceYear)
       return empId ? q.eq('emp_id', empId) : q
     }),
     load('legacy_publications', fetchAllRows(admin, 'legacy_publications', 'emp_id, document_type_report, doi, title', q => {
@@ -326,7 +346,7 @@ async function computeTargets(
   })
 
   rows.sort((a, b) => (a.dept ?? '').localeCompare(b.dept ?? '') || (a.name ?? '').localeCompare(b.name ?? ''))
-  return { rows, diagnostics }
+  return { rows, diagnostics, sourceYear }
 }
 
 /**
@@ -357,7 +377,7 @@ export function bandFor(pct: number): Band {
  * the 5-band classification, and the overall completion summary.
  */
 export async function getTargetReport(academic_year: string) {
-  const { rows, diagnostics } = await computeTargets(academic_year, { includeNoTarget: true })
+  const { rows, diagnostics, sourceYear } = await computeTargets(academic_year, { includeNoTarget: true })
   const data = rows.filter(d => !(d.dept ?? '').startsWith('Other '))
 
   const deptMap = new Map<string, { total: number; with_target: number; met: number; total_target: number; total_achieved: number }>()
@@ -386,6 +406,8 @@ export async function getTargetReport(academic_year: string) {
 
   return {
     academic_year,
+    /** Year the targets were carried over from, when this year has none of its own */
+    carried_from: sourceYear && sourceYear !== academic_year ? sourceYear : null,
     data,
     dept_summary,
     departments: [...new Set(data.map(r => r.dept).filter(Boolean))].sort(),
