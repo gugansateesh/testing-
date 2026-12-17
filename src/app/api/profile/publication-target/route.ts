@@ -16,8 +16,9 @@ export const revalidate = 0
  * resolves emp_id from the token's user id — the client never supplies an
  * emp_id, so one faculty member cannot read another's targets.
  *
- * Without academic_year: the current year if the faculty has targets for it,
- * else their latest earlier year with targets.
+ * Without academic_year: the current year (its own targets, or the ones carried
+ * over from the latest earlier year), else the faculty's latest earlier year
+ * with targets.
  *
  * Returns:
  *   { target: FacultyTargetWithAchievement | null, achievement | null,
@@ -51,11 +52,13 @@ export async function GET(request: Request) {
 
     const requested = new URL(request.url).searchParams.get('academic_year')
     const current = currentTargetYear()
-    const academic_year = isValidTargetYear(requested)
-      ? requested
-      : years.includes(current) ? current : years.find(y => y <= current) ?? current
-
-    const [row] = await getFacultyTargetsWithAchievement(academic_year, { empId: mfRow.emp_id })
+    let academic_year = isValidTargetYear(requested) ? requested : current
+    let [row] = await getFacultyTargetsWithAchievement(academic_year, { empId: mfRow.emp_id })
+    const fallback = years.find(y => y < current)
+    if (!row && !isValidTargetYear(requested) && fallback) {
+      academic_year = fallback
+      ;[row] = await getFacultyTargetsWithAchievement(academic_year, { empId: mfRow.emp_id })
+    }
     if (!row) {
       return NextResponse.json({
         target: null, achievement: null, no_target: true,

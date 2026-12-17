@@ -101,7 +101,7 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
             <div className="flex items-center gap-4 xl:gap-8 h-full">
               {/* Logo */}
               <Link href="/" className="flex items-center gap-3">
-                <div className="bg-white rounded-lg p-1.5 inline-flex items-center justify-center">
+                <div className="logo-plate bg-white rounded-lg p-1.5 inline-flex items-center justify-center">
                   <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="h-11 w-auto object-contain" priority />
                 </div>
               </Link>

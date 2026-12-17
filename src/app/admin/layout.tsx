@@ -101,7 +101,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             {/* Left: Logo + Nav */}
             <div className="flex items-center gap-8 h-full">
               <Link href="/admin/analytics" className="flex items-center gap-3 hover:opacity-90 transition-opacity">
-                <div className="bg-white rounded-lg p-1.5 inline-flex items-center justify-center shadow-sm">
+                <div className="logo-plate bg-white rounded-lg p-1.5 inline-flex items-center justify-center shadow-sm">
                   <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="h-11 w-auto object-contain" priority />
                 </div>
                 <p className="text-xs font-bold text-blue-100 uppercase tracking-widest hidden sm:block hover:text-white transition-colors">Admin Portal</p>

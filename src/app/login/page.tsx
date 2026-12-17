@@ -255,7 +255,7 @@ export default function StaffLoginPage() {
             {/* Header with Logo */}
             <div className="px-10 pt-10 pb-4 text-center">
               <div className="flex justify-center mb-6">
-                <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="object-contain h-14 w-auto dark:brightness-110" priority />
+                <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="object-contain h-14 w-auto dark:bg-white dark:rounded-xl dark:px-3 dark:py-1.5" priority />
               </div>
               <h1 className="text-2xl font-bold text-slate-800 dark:text-slate-100">
                 {loginMode === 'otp' ? 'Staff Portal Login' : loginMode === 'admin' ? 'Admin Login' : 'Password Sign in'}

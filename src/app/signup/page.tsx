@@ -57,7 +57,7 @@ export default function SignupPage() {
           <div className="bg-white rounded-[2rem] border border-white shadow-[0_8px_40px_rgb(0,0,0,0.06)] overflow-hidden ring-1 ring-slate-900/5">
             <div className="px-10 pt-12 pb-6 text-center">
               <div className="flex justify-center mb-8">
-                <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="object-contain h-14 w-auto" priority />
+                <Image src="/images/quantumrims-logo.svg" alt="QuantumRIMS logo" width={373} height={85} className="object-contain h-14 w-auto dark:bg-white dark:rounded-xl dark:px-3 dark:py-1.5" priority />
               </div>
               <h1 className="text-2xl font-bold text-slate-800">Create Account</h1>
               <p className="text-slate-500 text-sm mt-1">Register with your Employee ID to access the portal</p>
