@@ -4,29 +4,34 @@ import { adminGuard } from '@/lib/verifyAuth'
 import { parseSpreadsheetRows } from '@/lib/importSpreadsheet'
 import { fetchAllRows } from '@/lib/fetchAllRows'
 import { normalizePersonName } from '@/lib/facultyTargetStats'
+import { normalizePhdType } from '@/lib/phdHolderTypes'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
-// Accepts both the faculty details sheet ("Emp.ID", "Dept.", "Type") and this
-// page's own export ("Emp ID", "Dept", "PhD Holder").
+// Accepts both the faculty details sheet ("Emp.ID", "Dept.", "Designation", "Type")
+// and this page's own export ("Emp ID", "Dept", "Designation", "Type", "PhD Holder").
 const PHD_COLUMN_MAP = {
   s_no: ['S.No', 'S. No', 'Sl.No', 'Sl. No'],
   dept: ['Dept', 'Dept.', 'Department'],
   name: ['Name of the Faculty', 'Faculty Name', 'Name'],
   emp_id: ['Emp.ID', 'Emp ID', 'Emp. ID', 'EmpID', 'Employee ID', 'Emp Code', 'Employee Code'],
+  designation: ['Designation'],
   type: ['Type', 'Faculty Type'],
   is_phd: ['PhD Holder', 'Ph.D Holder', 'Is PhD', 'PhD'],
 }
 
 /**
- * PhD holder flag, same rule as scripts/seed_phd_holders.mjs: an explicit
- * PhD Holder column wins; otherwise Type = Doctorate or a "Dr." title.
+ * PhD holder flag: Type = Doctorate when the row has a Type; otherwise the
+ * PhD Holder column (this page's older exports); otherwise a "Dr." title, as in
+ * scripts/seed_phd_holders.mjs.
  */
 function isPhd(row: { is_phd?: string; type?: string; name: string }): boolean {
+  const type = normalizePhdType(row.type)
+  if (type) return type === 'Doctorate'
   const flag = String(row.is_phd ?? '').trim().toLowerCase()
   if (flag) return /^(yes|y|true|1|phd|ph\.d|doctorate)$/.test(flag)
-  return String(row.type ?? '').trim().toLowerCase() === 'doctorate' || /^dr\.?\s/i.test(row.name)
+  return /^dr\.?\s/i.test(row.name)
 }
 
 export async function POST(request: Request) {
@@ -79,6 +84,8 @@ export async function POST(request: Request) {
         dept: String(r.dept ?? '').trim(),
         name,
         emp_id,
+        designation: String(r.designation ?? '').replace(/\s+/g, ' ').trim() || null,
+        type: normalizePhdType(r.type),
         is_phd: isPhd({ ...r, name }),
         academic_year: year,
       })
@@ -93,7 +100,14 @@ export async function POST(request: Request) {
     const { data: oldRows, error: oldError } = await admin.from('legacy_phd_holders').select('id').eq('academic_year', year)
     if (oldError) throw oldError
 
-    const { error: insertError } = await admin.from('legacy_phd_holders').insert(newRows)
+    let { error: insertError } = await admin.from('legacy_phd_holders').insert(newRows)
+    // Database without the designation/type columns yet (migration
+    // 20261217000000 not applied): keep the upload working without them
+    let profileColumnsMissing = false
+    if (insertError && /designation|type/.test(insertError.message) && ['PGRST204', '42703'].includes(String(insertError.code))) {
+      profileColumnsMissing = true
+      ;({ error: insertError } = await admin.from('legacy_phd_holders').insert(newRows.map(({ designation, type, ...rest }) => rest)))
+    }
     if (insertError) throw insertError
 
     const oldIds = (oldRows ?? []).map(r => r.id)
@@ -109,6 +123,7 @@ export async function POST(request: Request) {
       matched_by_name: matchedByName,
       skipped,
       errors: [],
+      warnings: profileColumnsMissing ? ['Designation and Type were not saved: the database is missing those columns (apply migration 20261217000000_add_designation_type_to_legacy_phd_holders.sql).'] : [],
     })
 
   } catch (error: any) {

@@ -155,7 +155,9 @@ export default function PublicationsReportPage() {
       const result = await res.json()
       if (res.ok) {
         const dupMsg = result.duplicates ? ` (${result.duplicates} marked as duplicates)` : ''
-        alert(`Import successful! ${importMode === 'replace' ? `Deleted ${result.deleted || 0} old records. ` : ''}Imported ${result.imported} records${dupMsg}. Skipped ${result.skipped || 0} empty/invalid rows.`)
+        const noSerial: string[] = result.skipped_no_serial || []
+        const noSerialMsg = noSerial.length ? `\n\n${noSerial.length} row(s) have no S.No and were not imported:\n${noSerial.slice(0, 10).join('\n')}` : ''
+        alert(`Import successful! ${importMode === 'replace' ? `Deleted ${result.deleted || 0} old records. ` : ''}Imported ${result.imported} records${dupMsg}. Skipped ${result.skipped || 0} empty/invalid rows.${noSerialMsg}`)
         // Refresh table
         await fetchPublications(activePubYear, activeDept, activeMonth, activeDuplicate, startDate, endDate, token)
       } else {

@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase'
 import { verifyToken, extractToken, adminGuard } from '@/lib/verifyAuth'
 import ExcelJS from 'exceljs'
 import staffDirectoryRaw from '@/data/staff_directory.json'
+import { resolvePhdType } from '@/lib/phdHolderTypes'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -26,6 +27,7 @@ export async function GET(request: Request) {
   const dept = searchParams.get('dept')
   const year = searchParams.get('year') || '2026'
   const phdOnly = searchParams.get('phdOnly') === 'true'
+  const typeFilter = searchParams.get('type') || ''
 
   try {
     let allRawData: any[] = []
@@ -64,13 +66,15 @@ export async function GET(request: Request) {
 
     const rawData = allRawData
 
-    // Fetch master_faculty to get email and phone
+    // Fetch master_faculty to get email and phone, and designation/type for
+    // rows uploaded before the roster stored them
     const { data: facultyData } = await admin
       .from('master_faculty')
-      .select('emp_id, name, email, phone')
+      .select('emp_id, name, email, phone, designation, type')
 
     const contactByEmpId = new Map<string, StaffContact>()
     const contactByName = new Map<string, StaffContact>()
+    const masterByEmpId = new Map<string, { designation: string | null; type: string | null }>()
 
     if (Array.isArray(staffDirectoryRaw)) {
       for (const s of staffDirectoryRaw as any[]) {
@@ -93,6 +97,7 @@ export async function GET(request: Request) {
       for (const f of facultyData) {
         if (f.emp_id) {
           const cleanId = f.emp_id.trim().toUpperCase()
+          masterByEmpId.set(cleanId, { designation: f.designation || null, type: f.type || null })
           const existing = contactByEmpId.get(cleanId)
           contactByEmpId.set(cleanId, {
             email: f.email || existing?.email || null,
@@ -116,17 +121,21 @@ export async function GET(request: Request) {
       const empIdClean = (row.emp_id || '').trim().toUpperCase()
       const nameClean = (row.name || '').trim().toLowerCase()
       const contact = contactByEmpId.get(empIdClean) || contactByName.get(nameClean)
+      const master = masterByEmpId.get(empIdClean)
       return {
         ...row,
+        designation: row.designation || master?.designation || '',
+        type: resolvePhdType(row, master?.type) || '',
         email: contact?.email || '',
         phone: contact?.phone || '',
       }
     })
+    if (typeFilter && typeFilter !== 'all') data = data.filter(r => r.type === typeFilter)
 
     const workbook = new ExcelJS.Workbook()
     const ws = workbook.addWorksheet('PhD Holders')
 
-    const headers = ['S.No', 'Dept', 'Emp ID', 'Name of the Faculty', 'PhD Holder', 'Email', 'Phone Number']
+    const headers = ['S.No', 'Dept', 'Emp ID', 'Name of the Faculty', 'Designation', 'Type', 'PhD Holder', 'Email', 'Phone Number']
     
     const headerRow = ws.addRow(headers)
     headerRow.eachCell((cell) => {
@@ -141,12 +150,12 @@ export async function GET(request: Request) {
     })
     headerRow.height = 30
 
-    const colWidths = [10, 18, 16, 36, 14, 34, 20]
+    const colWidths = [10, 18, 16, 36, 24, 30, 14, 34, 20]
     colWidths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
 
     ;(data || []).forEach((row, idx) => {
       ws.addRow([
-        idx + 1, row.dept || '', row.emp_id || '', row.name || '', row.is_phd ? 'Yes' : 'No', row.email || '', row.phone || ''
+        idx + 1, row.dept || '', row.emp_id || '', row.name || '', row.designation, row.type, row.is_phd ? 'Yes' : 'No', row.email || '', row.phone || ''
       ])
     })
 

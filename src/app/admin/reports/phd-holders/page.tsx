@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { ArrowLeft, Download, Upload, Loader2, Users, LogOut, Menu, X, BarChart3, FileText, IndianRupee, FlaskConical, ChevronDown, Megaphone, Briefcase, FolderKanban, Mail, Phone } from 'lucide-react'
 import { useAdminAuth } from '@/context/AdminAuthContext'
 import { supabase } from '@/lib/supabase'
+import { PHD_TYPE_OPTIONS } from '@/lib/phdHolderTypes'
 
 export default function PhdHoldersReportPage() {
   const router = useRouter()
@@ -18,13 +19,15 @@ export default function PhdHoldersReportPage() {
   const [activeDept, setActiveDept] = useState<string>('all')
   const [activeYear, setActiveYear] = useState<string>('2026')
   const [phdOnly, setPhdOnly] = useState<boolean>(false)
+  const [activeType, setActiveType] = useState<string>('all')
+  const [types, setTypes] = useState<string[]>([...PHD_TYPE_OPTIONS])
   const [searchQuery, setSearchQuery] = useState('')
   const [visibleCount, setVisibleCount] = useState(50)
   const [loading, setLoading] = useState(true)
   const [importing, setImporting] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const fetchRoster = useCallback(async (dept: string, year: string, phdFilter: boolean, tok: string) => {
+  const fetchRoster = useCallback(async (dept: string, year: string, phdFilter: boolean, type: string, tok: string) => {
     try {
       let freshTok = tok
       try {
@@ -35,10 +38,12 @@ export default function PhdHoldersReportPage() {
       setPhdHolders([])
       setVisibleCount(50)
       const deptQuery = dept === 'all' ? '' : encodeURIComponent(dept)
-      const res = await fetch(`/api/admin/reports/phd-holders?dept=${deptQuery}&year=${year}&phdOnly=${phdFilter}&_t=${Date.now()}`, { headers: { Authorization: `Bearer ${freshTok}` } })
+      const typeQuery = type === 'all' ? '' : encodeURIComponent(type)
+      const res = await fetch(`/api/admin/reports/phd-holders?dept=${deptQuery}&year=${year}&phdOnly=${phdFilter}&type=${typeQuery}&_t=${Date.now()}`, { headers: { Authorization: `Bearer ${freshTok}` } })
       if (res.ok) {
-        const { data, departments: deptList, years: yearList } = await res.json()
+        const { data, departments: deptList, years: yearList, types: typeList } = await res.json()
         setPhdHolders(data || [])
+        if (typeList && typeList.length > 0) setTypes(typeList)
         
         if (deptList && deptList.length > 0) {
           setDepartments(prev => prev.length > 0 ? prev : deptList)
@@ -57,12 +62,12 @@ export default function PhdHoldersReportPage() {
     if (!token) return
     let mounted = true
     const init = async () => {
-      await fetchRoster(activeDept, activeYear, phdOnly, token)
+      await fetchRoster(activeDept, activeYear, phdOnly, activeType, token)
       if (mounted) setLoading(false)
     }
     init()
     return () => { mounted = false }
-  }, [token, activeDept, activeYear, phdOnly, fetchRoster])
+  }, [token, activeDept, activeYear, phdOnly, activeType, fetchRoster])
 
   const exportRoster = async () => {
     if (!token) return
@@ -73,6 +78,7 @@ export default function PhdHoldersReportPage() {
       if (deptQuery) queryParams.set('dept', deptQuery)
       queryParams.set('year', activeYear)
       queryParams.set('phdOnly', phdOnly.toString())
+      if (activeType !== 'all') queryParams.set('type', activeType)
       queryParams.set('token', token)
       
       const url = `/api/admin/reports/phd-holders/export?${queryParams.toString()}`
@@ -120,9 +126,10 @@ export default function PhdHoldersReportPage() {
 
       const result = await res.json()
       if (res.ok) {
+        const warningNote = result.warnings?.length ? `\n\n${result.warnings.join('\n')}` : ''
         const skippedNote = result.skipped?.length ? `\n\n${result.skipped.length} row(s) not imported:\n${result.skipped.slice(0, 15).join('\n')}` : ''
-        alert(`Import successful! Roster for ${activeYear} updated with ${result.replaced} records (${result.phd_holders} PhD holders).${result.matched_by_name ? `\n${result.matched_by_name} row(s) had no Emp ID and were matched to the faculty list by name.` : ''}${skippedNote}`)
-        await fetchRoster(activeDept, activeYear, phdOnly, token)
+        alert(`Import successful! Roster for ${activeYear} updated with ${result.replaced} records (${result.phd_holders} PhD holders).${result.matched_by_name ? `\n${result.matched_by_name} row(s) had no Emp ID and were matched to the faculty list by name.` : ''}${skippedNote}${warningNote}`)
+        await fetchRoster(activeDept, activeYear, phdOnly, activeType, token)
       } else {
         alert((result.error || 'Failed to import') + (result.skipped?.length ? `\n\n${result.skipped.slice(0, 15).join('\n')}` : ''))
       }
@@ -144,6 +151,8 @@ export default function PhdHoldersReportPage() {
       (h.name || '').toLowerCase().includes(q) ||
       (h.emp_id || '').toLowerCase().includes(q) ||
       (h.dept || '').toLowerCase().includes(q) ||
+      (h.designation || '').toLowerCase().includes(q) ||
+      (h.type || '').toLowerCase().includes(q) ||
       (h.email || '').toLowerCase().includes(q) ||
       (h.phone || '').includes(q)
     )
@@ -213,10 +222,22 @@ export default function PhdHoldersReportPage() {
                 <option value="true">PhD Holders Only</option>
               </select>
 
+              <select 
+                value={activeType}
+                onChange={e => setActiveType(e.target.value)}
+                aria-label="Filter by type"
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-sm font-medium focus:ring-2 focus:ring-blue-100 focus:outline-none"
+              >
+                <option value="all">All Types</option>
+                {types.map(t => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+
               <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
                 <input 
                   type="text" 
-                  placeholder="Search name, emp id, email, phone..." 
+                  placeholder="Search name, emp id, designation, email..." 
                   value={searchQuery} 
                   onChange={e => setSearchQuery(e.target.value)}
                   className="bg-transparent text-sm focus:outline-none w-44 sm:w-56"
@@ -242,6 +263,8 @@ export default function PhdHoldersReportPage() {
                   <th className="p-4">Department</th>
                   <th className="p-4">Emp ID</th>
                   <th className="p-4">Name of the Faculty</th>
+                  <th className="p-4">Designation</th>
+                  <th className="p-4">Type</th>
                   <th className="p-4">Email</th>
                   <th className="p-4">Phone Number</th>
                 </tr>
@@ -255,6 +278,14 @@ export default function PhdHoldersReportPage() {
                     </td>
                     <td className="p-4 text-slate-500 font-medium whitespace-nowrap">{h.emp_id || '-'}</td>
                     <td className="p-4 font-bold text-slate-800">{h.name}</td>
+                    <td className="p-4 text-slate-600 text-xs">{h.designation || <span className="text-slate-400 italic">-</span>}</td>
+                    <td className="p-4 whitespace-nowrap">
+                      {h.type ? (
+                        <span className={`px-2 py-1 rounded-md text-xs font-bold ${h.type === 'Doctorate' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{h.type}</span>
+                      ) : (
+                        <span className="text-slate-400 text-xs italic">-</span>
+                      )}
+                    </td>
                     <td className="p-4 text-slate-600 whitespace-nowrap">
                       {h.email ? (
                         <a 
@@ -282,7 +313,7 @@ export default function PhdHoldersReportPage() {
                 ))}
                 {filteredHolders.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="p-12 text-center text-slate-400 font-medium">
+                    <td colSpan={8} className="p-12 text-center text-slate-400 font-medium">
                       {phdHolders.length === 0
                         ? 'No PhD holders found in the roster. Upload an Excel file to get started.'
                         : 'No faculty found matching the current filters.'}

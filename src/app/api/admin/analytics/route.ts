@@ -47,19 +47,20 @@ export async function GET(request: Request) {
       { data: manualStats },
     ] = await Promise.all([
       // 1. Submissions (Scopus)
-      all('submissions', 'department, year', q => {
+      all('submissions', 'department, year, doc_type_report', q => {
         q = q.eq('status', 'approved')
         if (yearFilter) q = q.eq('year', parseInt(yearFilter))
         if (deptFilter) q = q.eq('department', deptFilter)
         return q
       }),
-      // 2. Incentives and Patents
-      all('incentive_applications', 'category, department, year, calculated_amount', q => {
+      // 2. Incentives and Patents. incentive_applications has no department or
+      // year of its own; both come from the linked submission.
+      all('incentive_applications', 'category, calculated_amount, submissions!inner(department, year)', q => {
         q = q.eq('status', 'approved')
-        if (yearFilter) q = q.eq('year', parseInt(yearFilter))
-        if (deptFilter) q = q.eq('department', deptFilter)
+        if (yearFilter) q = q.eq('submissions.year', parseInt(yearFilter))
+        if (deptFilter) q = q.eq('submissions.department', deptFilter)
         return q
-      }),
+      }).then(rows => rows.map((i: any) => ({ ...i, department: i.submissions?.department ?? null, year: i.submissions?.year ?? null }))),
       // 3. Seed Funds
       all('seed_fund_applications', 'applicant_id, created_at, amount_requested', q => q.eq('status', 'approved')),
       // 4. Consultancy
@@ -135,13 +136,6 @@ export async function GET(request: Request) {
       return true
     })
 
-    let legacyPatents = legacyPatentsData
-    if (deptFilter) legacyPatents = legacyPatents.filter(p => p.department === deptFilter)
-    if (yearFilter) legacyPatents = legacyPatents.filter(p => {
-      const pYear = p.academic_year ? parseInt(p.academic_year.split('-')[0]) : null
-      return pYear === parseInt(yearFilter) || p.academic_year?.includes(yearFilter)
-    })
-
     // Aggregate Data
     const STANDARD_DEPTS = ['CSE', 'IT', 'ECE', 'EEE', 'MECH', 'CYS', 'AI-DS', 'AI-ML', 'CSBS', 'S&H']
     
@@ -163,6 +157,15 @@ export async function GET(request: Request) {
        return 'Others'
     }
 
+    // Patent departments are spelled many ways ('Mech', 'AIDS', 'Maths'), so the
+    // department filter compares normalized names
+    let legacyPatents = legacyPatentsData
+    if (deptFilter) legacyPatents = legacyPatents.filter(p => normalizeDept(p.department) === normalizeDept(deptFilter))
+    if (yearFilter) legacyPatents = legacyPatents.filter(p => {
+      const pYear = p.academic_year ? parseInt(p.academic_year.split('-')[0]) : null
+      return pYear === parseInt(yearFilter) || p.academic_year?.includes(yearFilter)
+    })
+
     const initDeptRecord = () => {
       const rec: Record<string, number> = {}
       STANDARD_DEPTS.forEach(d => rec[d] = 0)
@@ -175,21 +178,23 @@ export async function GET(request: Request) {
     const scopusByYear: Record<string, number> = {}
     const sciPublicationsByDept = initDeptRecord()
 
+    // Rows without a department are counted under 'Others' so the totals match
+    // the record counts on the Reports pages.
+    const isSci = (docType: unknown) => String(docType ?? '').trim().toUpperCase() === 'SCI'
+
+    // Approved faculty submissions count as soon as they are approved, the same
+    // way the Publications report lists them next to the uploaded rows.
     submissions?.forEach(s => {
-      if (s.department) {
-        const d = normalizeDept(s.department)
-        scopusByDept[d] = (scopusByDept[d] || 0) + 1
-      }
+      const d = normalizeDept(s.department)
+      scopusByDept[d] = (scopusByDept[d] || 0) + 1
+      if (isSci(s.doc_type_report)) sciPublicationsByDept[d] = (sciPublicationsByDept[d] || 0) + 1
       if (s.year) scopusByYear[s.year] = (scopusByYear[s.year] || 0) + 1
     })
     
     legacyPubs?.forEach((p: any) => {
       const d = normalizeDept(p.department)
       scopusByDept[d] = (scopusByDept[d] || 0) + 1
-      
-      if (p.document_type_report === 'SCI') {
-        sciPublicationsByDept[d] = (sciPublicationsByDept[d] || 0) + 1
-      }
+      if (isSci(p.document_type_report)) sciPublicationsByDept[d] = (sciPublicationsByDept[d] || 0) + 1
       if (p.year) scopusByYear[p.year] = (scopusByYear[p.year] || 0) + 1
     })
 
@@ -200,10 +205,8 @@ export async function GET(request: Request) {
 
     incentives?.forEach(i => {
       if (i.category === 'patent') {
-        if (i.department) {
-          const d = normalizeDept(i.department)
-          patentsByDept[d] = (patentsByDept[d] || 0) + 1
-        }
+        const d = normalizeDept(i.department)
+        patentsByDept[d] = (patentsByDept[d] || 0) + 1
         if (i.year) patentsByYear[i.year] = (patentsByYear[i.year] || 0) + 1
       }
       const amt = Number(i.calculated_amount) || 0
@@ -233,10 +236,8 @@ export async function GET(request: Request) {
     })
 
     legacyPatents?.forEach(p => {
-      if (p.department) {
-        const d = normalizeDept(p.department)
-        patentsByDept[d] = (patentsByDept[d] || 0) + 1
-      }
+      const d = normalizeDept(p.department)
+      patentsByDept[d] = (patentsByDept[d] || 0) + 1
       const year = p.academic_year ? parseInt(p.academic_year.split('-')[0]) : null
       if (year) patentsByYear[year] = (patentsByYear[year] || 0) + 1
     })
