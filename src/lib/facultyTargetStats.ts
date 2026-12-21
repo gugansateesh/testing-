@@ -85,7 +85,12 @@ export interface TargetDiagnostics {
 
 const PUBLICATION_KEYS = TARGET_FIELDS.filter(f => f.publication).map(f => f.key)
 
-/** Normalize a person's name for matching: no titles, spaces or punctuation. */
+/**
+ * Normalize a person's name for matching: no titles, spaces or punctuation,
+ * and initials in any position. The master list writes "Michaelraj Kingston R"
+ * where the legacy sheets write "Dr.R.Michaelraj Kingston"; both become
+ * "michaelrajkingston|r".
+ */
 export function normalizePersonName(name: string | null | undefined): string {
   let n = String(name ?? '').toLowerCase().trim()
   let prev
@@ -93,11 +98,14 @@ export function normalizePersonName(name: string | null | undefined): string {
     prev = n
     n = n.replace(/^(dr|mr|mrs|ms|miss|prof)(\.\s*|\s+)/, '')
   } while (n !== prev)
-  return n.replace(/[^a-z0-9]/g, '')
+  const parts = n.split(/[^a-z0-9]+/).filter(Boolean)
+  const words = parts.filter(p => p.length > 1).join('')
+  const initials = parts.filter(p => p.length === 1).sort().join('')
+  return words || initials ? `${words}|${initials}` : ''
 }
 
 /** Split a multi-person field ("Dr. A, ASP/AIDS\nMs. B, AP/AIDS") into names. */
-function splitNames(field: string | null | undefined): string[] {
+export function splitNames(field: string | null | undefined): string[] {
   return String(field ?? '')
     .split(/\n|;|&|\band\b/i)
     .map(part => part.split(',')[0].trim())
