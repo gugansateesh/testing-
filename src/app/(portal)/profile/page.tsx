@@ -22,6 +22,9 @@ const DESIGNATIONS = [
   "Professor"
 ]
 
+/** Faculty task portal, linked next to the Research Targets heading */
+const TASK_PORTAL_URL = 'https://srieshwartask.com/index.php?r=login'
+
 const steps = [
   { n: '01', title: 'Submit Paper', desc: 'Fill in all publication details from your Scopus record.' },
   { n: '02', title: 'Upload Proofs', desc: 'Attach full paper PDF, Scopus screenshot, and published proof.' },
@@ -37,6 +40,18 @@ const seedFundSteps = [
   { n: '05', title: 'Final Docs', desc: 'After presentation approval, upload project docs.' },
 ]
 
+function formatAmount(amount: unknown) {
+  return amount ? `₹${Number(amount).toLocaleString('en-IN')}` : '—'
+}
+
+/** A history date is a timestamp, a 'YYYY-MM-DD' date or a bare year */
+function formatHistoryDate(date: string | null | undefined) {
+  if (!date) return '—'
+  if (/^\d{4}$/.test(date)) return date
+  const d = new Date(date)
+  return isNaN(d.getTime()) ? date : d.toLocaleDateString('en-IN')
+}
+
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
     approved: 'bg-green-100 text-green-700',
@@ -44,6 +59,9 @@ function StatusBadge({ status }: { status: string }) {
     rejected: 'bg-red-100 text-red-700',
     granted: 'bg-blue-100 text-blue-700',
     published: 'bg-indigo-100 text-indigo-700',
+    credited: 'bg-green-100 text-green-700',
+    sanctioned: 'bg-green-100 text-green-700',
+    completed: 'bg-green-100 text-green-700',
   }
   const cls = map[(status || '').toLowerCase()] || 'bg-slate-100 text-slate-600'
   return (
@@ -414,7 +432,19 @@ export default function ProfilePage() {
                   <Target className="w-6 h-6 text-white" />
                 </div>
                 <div>
-                  <h2 className="font-black text-slate-800 text-lg">Research Targets ({targetData.target.academic_year})</h2>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <h2 className="font-black text-slate-800 text-lg">Research Targets ({targetData.target.academic_year})</h2>
+                    {faculty.emp_id && (
+                      <a
+                        href={TASK_PORTAL_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> Task Portal
+                      </a>
+                    )}
+                  </div>
                   <p className="text-xs text-slate-500 font-bold uppercase tracking-wider mt-1">Track your annual research goals</p>
                 </div>
               </div>
@@ -670,24 +700,24 @@ export default function ProfilePage() {
                   <thead>
                     <tr className="border-b border-slate-100">
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">#</th>
+                      <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Paper</th>
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Category</th>
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Amount</th>
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Status</th>
-                      <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Applied On</th>
+                      <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Date</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50">
                     {history?.incentives?.map((inc: any, i: number) => (
                       <tr key={inc.id} className="hover:bg-green-50 transition-colors">
                         <td className="py-3 px-3 text-slate-400 font-medium">{i + 1}</td>
-                        <td className="py-3 px-3 font-medium text-slate-800">{inc.category || '—'}</td>
-                        <td className="py-3 px-3 font-bold text-green-700">
-                          {inc.calculated_amount ? `₹${Number(inc.calculated_amount).toLocaleString('en-IN')}` : '—'}
+                        <td className="py-3 px-3 font-medium text-slate-800 max-w-xs">
+                          <div className="line-clamp-2">{inc.title || '—'}</div>
                         </td>
+                        <td className="py-3 px-3 text-slate-600 text-xs">{inc.category || '—'}</td>
+                        <td className="py-3 px-3 font-bold text-green-700">{formatAmount(inc.amount)}</td>
                         <td className="py-3 px-3"><StatusBadge status={inc.status} /></td>
-                        <td className="py-3 px-3 text-slate-500 text-xs">
-                          {inc.created_at ? new Date(inc.created_at).toLocaleDateString('en-IN') : '—'}
-                        </td>
+                        <td className="py-3 px-3 text-slate-500 text-xs">{formatHistoryDate(inc.date)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -708,9 +738,9 @@ export default function ProfilePage() {
                     <tr className="border-b border-slate-100">
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">#</th>
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Project Title</th>
-                      <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Phase</th>
+                      <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Amount</th>
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Status</th>
-                      <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Applied On</th>
+                      <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Year / Date</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50">
@@ -718,13 +748,11 @@ export default function ProfilePage() {
                       <tr key={sf.id} className="hover:bg-sky-50 transition-colors">
                         <td className="py-3 px-3 text-slate-400 font-medium">{i + 1}</td>
                         <td className="py-3 px-3 font-medium text-slate-800 max-w-xs">
-                          <div className="line-clamp-2">{sf.project_title || '—'}</div>
+                          <div className="line-clamp-2">{sf.title || '—'}</div>
                         </td>
-                        <td className="py-3 px-3 text-slate-600 capitalize text-xs">{sf.phase || '—'}</td>
+                        <td className="py-3 px-3 font-bold text-sky-700">{formatAmount(sf.amount)}</td>
                         <td className="py-3 px-3"><StatusBadge status={sf.status} /></td>
-                        <td className="py-3 px-3 text-slate-500 text-xs">
-                          {sf.created_at ? new Date(sf.created_at).toLocaleDateString('en-IN') : '—'}
-                        </td>
+                        <td className="py-3 px-3 text-slate-500 text-xs">{sf.year || formatHistoryDate(sf.date)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -748,6 +776,7 @@ export default function ProfilePage() {
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Client</th>
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Amount</th>
                       <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Status</th>
+                      <th className="text-left py-2 px-3 text-xs font-bold text-slate-400 uppercase">Year / Date</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50">
@@ -757,11 +786,10 @@ export default function ProfilePage() {
                         <td className="py-3 px-3 font-medium text-slate-800 max-w-xs">
                           <div className="line-clamp-2">{c.title || '—'}</div>
                         </td>
-                        <td className="py-3 px-3 text-slate-600 text-xs">{c.client_name || '—'}</td>
-                        <td className="py-3 px-3 font-bold text-orange-700">
-                          {c.amount ? `₹${Number(c.amount).toLocaleString('en-IN')}` : '—'}
-                        </td>
+                        <td className="py-3 px-3 text-slate-600 text-xs">{c.client || '—'}</td>
+                        <td className="py-3 px-3 font-bold text-orange-700">{formatAmount(c.amount)}</td>
                         <td className="py-3 px-3"><StatusBadge status={c.status} /></td>
+                        <td className="py-3 px-3 text-slate-500 text-xs">{c.year || formatHistoryDate(c.date)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -795,9 +823,7 @@ export default function ProfilePage() {
                           <div className="line-clamp-2">{pg.title || '—'}</div>
                         </td>
                         <td className="py-3 px-3 text-slate-600 text-xs">{pg.funding_agency || '—'}</td>
-                        <td className="py-3 px-3 font-bold text-rose-700">
-                          {pg.amount ? `₹${Number(pg.amount).toLocaleString('en-IN')}` : '—'}
-                        </td>
+                        <td className="py-3 px-3 font-bold text-rose-700">{formatAmount(pg.amount)}</td>
                         <td className="py-3 px-3"><StatusBadge status={pg.status} /></td>
                       </tr>
                     ))}
